@@ -1,6 +1,6 @@
 # test_icsdll.py
 
-# Copyright (c) 2016-2025, Christoph Gohlke
+# Copyright (c) 2016-2026, Christoph Gohlke
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -31,7 +31,7 @@
 
 """Unit tests for the image correlation spectroscopy library ICSx64.dll.
 
-:Version: 2025.8.8
+:Version: 2026.3.3
 
 """
 
@@ -45,14 +45,17 @@ import numpy
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
+VERSION = '2026.3.3'
+APIVERSION = '2026.3.3'
 HERE = os.path.dirname(__file__) + '/'
+RNG = numpy.random.default_rng(42)
 
 
-def test_versions(version='2025.8.8', apiversion='2025.1.6'):
+def test_versions():
     """Test versions match."""
     ver = icsdll.__version__
-    assert ver == version
-    assert API.VERSION == apiversion
+    assert ver == VERSION
+    assert API.VERSION == APIVERSION
     assert ver in __doc__
     assert ver in icsdll.__doc__
 
@@ -106,6 +109,111 @@ def test_radial():
     # fmt: on
 
 
+def test_nextpow2():
+    """Test nextpow2 function."""
+    assert nextpow2(1) == 1
+    assert nextpow2(2) == 2
+    assert nextpow2(3) == 4
+    assert nextpow2(4) == 4
+    assert nextpow2(5) == 8
+    assert nextpow2(7) == 8
+    assert nextpow2(8) == 8
+    assert nextpow2(9) == 16
+    assert nextpow2(1023) == 1024
+    assert nextpow2(1024) == 1024
+    assert nextpow2(1025) == 2048
+    assert nextpow2(2**20) == 2**20
+    assert nextpow2(2**20 + 1) == 2**21
+
+
+def test_bins2times():
+    """Test bins2times function."""
+    bins = logbins(32, 16)
+    frametime = 0.01
+
+    times_f = bins2times(bins, frametime, dtype='float32')
+    assert times_f.dtype == numpy.float32
+    assert len(times_f) == len(bins)
+    # first time is (bins[0] - 1) / 2 * frametime
+    assert_allclose(times_f[0], (bins[0] - 1) / 2.0 * frametime, atol=1e-7)
+    # times should be monotonically non-decreasing, and strictly after first
+    assert numpy.all(numpy.diff(times_f[1:]) > 0)
+
+    times_d = bins2times(bins, frametime, dtype='float64')
+    assert times_d.dtype == numpy.float64
+    assert len(times_d) == len(bins)
+    assert_allclose(times_d[0], (bins[0] - 1) / 2.0 * frametime, atol=1e-15)
+    assert numpy.all(numpy.diff(times_d[1:]) > 0)
+
+    # float32 and float64 results should be close
+    assert_allclose(times_f, times_d, rtol=1e-5)
+
+
+def test_rfftnd_mode_setter():
+    """Test rfftnd.mode setter changes correlation behavior."""
+    shape = (256,)
+    test = RNG.random(shape)
+
+    # compute reference with MODE_FCS
+    a = test.copy()
+    with rfftnd(shape, mode=API.MODE_FCS) as fft:
+        fft.autocorrelate(a, out=None)
+    ref_fcs = a.copy()
+
+    # compute reference with mode 0
+    a = test.copy()
+    with rfftnd(shape, mode=0) as fft:
+        fft.autocorrelate(a, out=None)
+    ref_default = a.copy()
+
+    # start with mode 0, switch to MODE_FCS via setter
+    a = test.copy()
+    with rfftnd(shape, mode=0) as fft:
+        assert fft.mode == 0
+        fft.mode = API.MODE_FCS
+        assert fft.mode == API.MODE_FCS
+        fft.autocorrelate(a, out=None)
+    assert numpy.allclose(a, ref_fcs)
+    assert not numpy.allclose(a, ref_default)
+
+
+def test_numpy_correlate1d():
+    """Test numpy_correlate1d matches numpy_correlate for 1D input."""
+    shape = (256,)
+    a = RNG.random(shape)
+    b = RNG.random(shape)
+
+    # default mode
+    r1 = numpy_correlate(a.copy(), b.copy(), mode=0)
+    r2 = numpy_correlate1d(a.copy(), b.copy(), mode=0)
+    assert_allclose(r1, r2, rtol=1e-5)
+
+    # FCS mode
+    r1 = numpy_correlate(a.copy(), b.copy(), mode=API.MODE_FCS)
+    r2 = numpy_correlate1d(a.copy(), b.copy(), mode=API.MODE_FCS)
+    assert_allclose(r1, r2, rtol=1e-5)
+
+    # no shift
+    r1 = numpy_correlate(a.copy(), b.copy(), mode=0, axes=False)
+    r2 = numpy_correlate1d(a.copy(), b.copy(), mode=0, axes=False)
+    assert_allclose(r1, r2, rtol=1e-5)
+
+    # autocorrelation
+    r1 = numpy_correlate(a.copy(), a.copy(), mode=API.MODE_FCS)
+    r2 = numpy_correlate1d(a.copy(), a.copy(), mode=API.MODE_FCS)
+    assert_allclose(r1, r2, rtol=1e-5)
+
+    # verify against DLL rfft1d
+    result = numpy.empty_like(a)
+    mode = API.MODE_FCS
+    ac = a.copy()
+    bc = b.copy()
+    with rfftnd(shape, mode=mode | API.MODE_CC) as fft:
+        fft.crosscorrelate(ac, bc, out=result)
+    r2 = numpy_correlate1d(a.copy(), b.copy(), mode=mode)
+    assert_allclose(r2, result, rtol=1e-5)
+
+
 def test_rfftnd_autocorrelate444():
     """Test rfft3d autocorrelate with Enrico's data."""
     test = numpy.zeros((4, 4, 4))
@@ -142,33 +250,33 @@ def test_rfftnd_autocorrelate444():
     # fmt: on
 
     with rfftnd((4, 4, 4), mode=3) as fft:
-        fft.autocorrelate(a, None)
+        fft.autocorrelate(a, out=None)
         assert numpy.allclose(a, test_out)
 
         out = numpy.empty_like(b)
-        fft.autocorrelate(b, out)
+        fft.autocorrelate(b, out=out)
         assert numpy.allclose(out, test_out)
 
         a = test.copy()
-        fft.crosscorrelate(a, a.copy(), None)
+        fft.crosscorrelate(a, a.copy(), out=None)
         assert numpy.allclose(a, test_out)
 
         out = numpy.empty_like(b)
-        fft.crosscorrelate(b, b.copy(), out)
+        fft.crosscorrelate(b, b.copy(), out=out)
         assert numpy.allclose(out, test_out)
 
 
 def test_rfftnd_autocorrelate1d():
     """Test rfft1d autocorrelate function."""
     shape = (256,)
-    test = numpy.random.rand(*shape)
+    test = RNG.random(shape)
     result = numpy.empty_like(test)
 
     # default scaling and shift
     mode = 0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
     assert numpy.allclose(c, result)
@@ -177,7 +285,7 @@ def test_rfftnd_autocorrelate1d():
     mode = API.MODE_FCS
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
     assert numpy.allclose(c, result)
@@ -186,7 +294,7 @@ def test_rfftnd_autocorrelate1d():
     mode = API.AXIS0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=False)
     assert numpy.allclose(c, result)
@@ -195,7 +303,7 @@ def test_rfftnd_autocorrelate1d():
     mode = 0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, None)
+        fft.autocorrelate(a, out=None)
     result = a
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
@@ -205,14 +313,14 @@ def test_rfftnd_autocorrelate1d():
 def test_rfftnd_autocorrelate2d():
     """Test rfft2d autocorrelate function."""
     shape = 256, 128
-    test = numpy.random.rand(*shape)
+    test = RNG.random(shape)
     result = numpy.empty_like(test)
 
     # default scaling and shift
     mode = 0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
     assert numpy.allclose(c, result)
@@ -221,7 +329,7 @@ def test_rfftnd_autocorrelate2d():
     mode = API.MODE_FCS
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
     assert numpy.allclose(c, result)
@@ -230,7 +338,7 @@ def test_rfftnd_autocorrelate2d():
     mode = API.AXIS0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=(1,))
     assert numpy.allclose(c, result)
@@ -239,7 +347,7 @@ def test_rfftnd_autocorrelate2d():
     mode = API.AXIS1
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=(0,))
     assert numpy.allclose(c, result)
@@ -248,7 +356,7 @@ def test_rfftnd_autocorrelate2d():
     mode = API.AXIS0 | API.AXIS1
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=False)
     assert numpy.allclose(c, result)
@@ -257,7 +365,7 @@ def test_rfftnd_autocorrelate2d():
     mode = 0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, None)
+        fft.autocorrelate(a, out=None)
     result = a
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
@@ -267,14 +375,14 @@ def test_rfftnd_autocorrelate2d():
 def test_rfftnd_autocorrelate3d():
     """Test rfft3d autocorrelate function."""
     shape = 64, 256, 128
-    test = numpy.random.rand(*shape)
+    test = RNG.random(shape)
     result = numpy.empty_like(test)
 
     # default scaling and shift
     mode = 0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
     assert numpy.allclose(c, result)
@@ -283,7 +391,7 @@ def test_rfftnd_autocorrelate3d():
     mode = API.MODE_FCS
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
     assert numpy.allclose(c, result)
@@ -292,7 +400,7 @@ def test_rfftnd_autocorrelate3d():
     mode = API.AXIS0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=(1, 2))
     assert numpy.allclose(c, result)
@@ -301,7 +409,7 @@ def test_rfftnd_autocorrelate3d():
     mode = API.AXIS2
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=(0, 1))
     assert numpy.allclose(c, result)
@@ -310,7 +418,7 @@ def test_rfftnd_autocorrelate3d():
     mode = API.AXIS0 | API.AXIS1 | API.AXIS2
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     c = numpy_correlate(a, a, mode=0, axes=False)
     assert numpy.allclose(c, result)
@@ -319,7 +427,7 @@ def test_rfftnd_autocorrelate3d():
     mode = 0
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, None)
+        fft.autocorrelate(a, out=None)
     result = a
     a = test.copy()
     c = numpy_correlate(a, a, mode=mode)
@@ -329,15 +437,15 @@ def test_rfftnd_autocorrelate3d():
 def test_rfftnd_crosscorrelate1d():
     """Test rfft1d crosscorrelate function."""
     shape = (256,)
-    test = numpy.random.rand(*shape)
+    test = RNG.random(shape)
     result = numpy.empty_like(test)
-    b = numpy.random.rand(*shape)
+    b = RNG.random(shape)
 
     # default scaling and shift
     mode = 0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
     assert numpy.allclose(c, result)
@@ -346,7 +454,7 @@ def test_rfftnd_crosscorrelate1d():
     mode = API.MODE_FCS | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
     assert numpy.allclose(c, result)
@@ -355,7 +463,7 @@ def test_rfftnd_crosscorrelate1d():
     mode = API.AXIS0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=False)
     assert numpy.allclose(c, result)
@@ -364,7 +472,7 @@ def test_rfftnd_crosscorrelate1d():
     mode = 0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, None)
+        fft.crosscorrelate(a, b, out=None)
     result = a
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
@@ -374,15 +482,15 @@ def test_rfftnd_crosscorrelate1d():
 def test_rfftnd_crosscorrelate2d():
     """Test rfft2d crosscorrelate function."""
     shape = 256, 128
-    test = numpy.random.rand(*shape)
+    test = RNG.random(shape)
     result = numpy.empty_like(test)
-    b = numpy.random.rand(*shape)
+    b = RNG.random(shape)
 
     # default scaling and shift
     mode = 0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
     assert numpy.allclose(c, result)
@@ -391,7 +499,7 @@ def test_rfftnd_crosscorrelate2d():
     mode = API.MODE_FCS | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
     assert numpy.allclose(c, result)
@@ -400,7 +508,7 @@ def test_rfftnd_crosscorrelate2d():
     mode = API.AXIS0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=(1,))
     assert numpy.allclose(c, result)
@@ -409,7 +517,7 @@ def test_rfftnd_crosscorrelate2d():
     mode = API.AXIS1 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=(0,))
     assert numpy.allclose(c, result)
@@ -418,7 +526,7 @@ def test_rfftnd_crosscorrelate2d():
     mode = API.AXIS0 | API.AXIS1 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=False)
     assert numpy.allclose(c, result)
@@ -427,7 +535,7 @@ def test_rfftnd_crosscorrelate2d():
     mode = 0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, None)
+        fft.crosscorrelate(a, b, out=None)
     result = a
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
@@ -437,15 +545,15 @@ def test_rfftnd_crosscorrelate2d():
 def test_rfftnd_crosscorrelate3d():
     """Test rfft3d crosscorrelate function."""
     shape = 64, 256, 128
-    test = numpy.random.rand(*shape)
+    test = RNG.random(shape)
     result = numpy.empty_like(test)
-    b = numpy.random.rand(*shape)
+    b = RNG.random(shape)
 
     # default scaling and shift
     mode = 0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
     assert numpy.allclose(c, result)
@@ -454,7 +562,7 @@ def test_rfftnd_crosscorrelate3d():
     mode = API.MODE_FCS | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
     assert numpy.allclose(c, result)
@@ -463,7 +571,7 @@ def test_rfftnd_crosscorrelate3d():
     mode = API.AXIS0 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=(1, 2))
     assert numpy.allclose(c, result)
@@ -472,7 +580,7 @@ def test_rfftnd_crosscorrelate3d():
     mode = API.AXIS2 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=(0, 1))
     assert numpy.allclose(c, result)
@@ -481,16 +589,16 @@ def test_rfftnd_crosscorrelate3d():
     mode = API.AXIS0 | API.AXIS1 | API.AXIS2 | API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, result)
+        fft.crosscorrelate(a, b, out=result)
     a = test.copy()
     c = numpy_correlate(a, b, mode=0, axes=False)
     assert numpy.allclose(c, result)
 
     # inplace
-    mode = 0
+    mode = API.MODE_CC
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, None)
+        fft.crosscorrelate(a, b, out=None)
     result = a
     a = test.copy()
     c = numpy_correlate(a, b, mode=mode)
@@ -501,42 +609,42 @@ def test_rfftnd_crosscorrelate3d():
     mode = API.AXIS0 | API.MODE_FCS
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.autocorrelate(a, result)
+        fft.autocorrelate(a, out=result)
     a = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, a, None)
+        fft.crosscorrelate(a, a, out=None)
     assert numpy.allclose(a, result)
     a = test.copy()
     b = test.copy()
     with rfftnd(shape, mode=mode) as fft:
-        fft.crosscorrelate(a, b, None)
+        fft.crosscorrelate(a, b, out=None)
     assert numpy.allclose(a, result)
 
 
 def test_rfftnd_huge3d():
     """Test rfft3d crosscorrelate with large data."""
     shape = 1024, 512, 1024
-    a = numpy.random.rand(*shape)
-    b = numpy.random.rand(*shape)
-    with timer(f'rfftnd.autocorrelate {shape}'):
-        with rfftnd(shape, mode=0) as fft:
-            fft.crosscorrelate(a, b, a)
+    a = RNG.random(shape)
+    b = RNG.random(shape)
+    with timer(f'rfftnd.crosscorrelate {shape}'):
+        with rfftnd(shape, mode=API.MODE_CC) as fft:
+            fft.crosscorrelate(a, b, out=a)
 
 
 def test_rfftnd_shapes3d():
     """Test rfft3d crosscorrelate with different shapes."""
     shape = 32, 32, 2**16
-    a = numpy.random.rand(*shape)
+    a = RNG.random(shape)
     with timer(f'rfftnd.autocorrelate {shape}'):
         with rfftnd(shape, mode=0) as fft:
-            fft.autocorrelate(a, a)
+            fft.autocorrelate(a, out=a)
 
     shape = 2**16, 32, 32
-    a = numpy.random.rand(*shape)
+    a = RNG.random(shape)
 
     with timer(f'rfftnd.autocorrelate {shape}'):
         with rfftnd(shape, mode=0) as fft:
-            fft.autocorrelate(a, a)
+            fft.autocorrelate(a, out=a)
 
 
 def test_rfftnd_threads():
@@ -547,12 +655,12 @@ def test_rfftnd_threads():
     cpucount = cpu_count() // 2
 
     shape = 256, 256, 256
-    a = numpy.random.rand(*shape)
+    a = RNG.random(shape)
 
     def function(a):
         result = numpy.empty_like(a)
         with rfftnd(a.shape, mode=0) as fft:
-            fft.autocorrelate(a, result)
+            fft.autocorrelate(a, out=result)
         return result
 
     c = numpy_correlate(a, a, mode=0)
@@ -567,7 +675,7 @@ def test_rfftnd_simulation_channel():
     """Test rfft3d correlate with simulation data."""
     data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
     data.shape = -1, 64, 64
-    tsize = 2 ** int(math.log(data.shape[0], 2))
+    tsize = 2 ** int(math.log2(data.shape[0]))
     data = data[:tsize]
     # data = numpy.moveaxis(data, 0, -1)
     a = data[:, 10:42, 10:42]
@@ -576,8 +684,8 @@ def test_rfftnd_simulation_channel():
     d = numpy.empty(a.shape, 'float32')
     with timer('rfftnd_simulation_channel'):
         with rfftnd(a.shape, mode=API.AXIS0 | API.MODE_FCS) as fft:
-            fft.crosscorrelate(a, b, c)
-            fft.autocorrelate(a, d)
+            fft.crosscorrelate(a, b, out=c)
+            fft.autocorrelate(a, out=d)
     assert numpy.allclose(c, d)
 
 
@@ -585,7 +693,7 @@ def test_yxt_ipcf():
     """Test yxt_ipcf function."""
     data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
     data.shape = -1, 64, 64  # txy
-    data = numpy.moveaxis(data, 0, -1)  # xyt
+    data = numpy.moveaxis(data, 0, -1)  # yxt
     data //= 2
     data = data.astype('int16')
 
@@ -666,7 +774,7 @@ def test_yxt_lstics():
     """Test yxt_lstics function."""
     data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
     data.shape = -1, 64, 64  # txy
-    data = numpy.moveaxis(data, 0, -1)  # xyt
+    data = numpy.moveaxis(data, 0, -1)  # yxt
 
     with timer('yxt_subtract_immobile'):
         yxt_subtract_immobile(data)
@@ -728,7 +836,7 @@ def test_yxt_imsd():
     """Test yxt_imsd function."""
     data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
     data.shape = -1, 64, 64  # txy
-    data = numpy.moveaxis(data, 0, -1)  # xyt
+    data = numpy.moveaxis(data, 0, -1)  # yxt
 
     with timer('yxt_subtract_immobile'):
         yxt_subtract_immobile(data)
@@ -770,7 +878,7 @@ def test_yxt_subtract_immobile(dtype='int16', nthreads=0):
     corrected = numpy.moveaxis(corrected, 0, -1)  # need yxt
     # print(corrected.shape, corrected.strides)
     with timer('yxt_subtract_immobile tyx'):
-        yxt_subtract_immobile(corrected, nthreads)
+        yxt_subtract_immobile(corrected, nthreads=nthreads)
     assert numpy.allclose(corrected, corrected_np)
 
     # contiguous
@@ -779,7 +887,7 @@ def test_yxt_subtract_immobile(dtype='int16', nthreads=0):
     corrected = numpy.ascontiguousarray(corrected)
     # print(corrected.shape, corrected.strides)
     with timer('yxt_subtract_immobile yxt'):
-        yxt_subtract_immobile(corrected, nthreads)
+        yxt_subtract_immobile(corrected, nthreads=nthreads)
 
     assert numpy.allclose(corrected, corrected_np)
 
@@ -826,7 +934,7 @@ def test_yxt_correct_bleaching(dtype='int16', smooth=0.99, nthreads=0):
     corrected = numpy.moveaxis(corrected, 0, -1)  # need yxt
     # print(corrected.shape, corrected.strides)
     with timer('yxt_correct_bleaching tyx'):
-        mean = yxt_correct_bleaching(corrected, smooth, nthreads)
+        mean = yxt_correct_bleaching(corrected, smooth, nthreads=nthreads)
 
     if 0:
         pyplot.imshow(mean)  # type: ignore[unreachable]
@@ -844,15 +952,13 @@ def test_yxt_correct_bleaching(dtype='int16', smooth=0.99, nthreads=0):
     corrected = numpy.ascontiguousarray(corrected)
     # print(corrected.shape, corrected.strides)
     with timer('yxt_correct_bleaching yxt'):
-        mean = yxt_correct_bleaching(corrected, smooth, nthreads)
+        mean = yxt_correct_bleaching(corrected, smooth, nthreads=nthreads)
 
     assert numpy.allclose(corrected, corrected_np)
     assert numpy.allclose(mean, mean_np)
 
 
-@pytest.mark.xfail(
-    True, reason='results depend on compiler version, MKL version'
-)
+@pytest.mark.xfail(reason='results depend on compiler version, MKL version')
 def test_ipcf_nlsp_1dpcf():
     """Test ipcf_nlsp_1dpcf function."""
     ipcf = numpy.fromfile(
@@ -881,7 +987,7 @@ def test_ipcf_nlsp_1dpcf():
             times,
             distances,
             args,
-            bounds,
+            bounds=bounds,
             ix=None,
             ifx=None,
             status=None,
@@ -910,12 +1016,12 @@ def test_ipcf_nlsp_1dpcf():
 
 
 def test_yxt_dft():
-    """Test yxt_dft function"""
+    """Test yxt_dft function."""
     data = numpy.fromfile(HERE + 'LifetimeHistogram.bin', dtype='float32')
     data.shape = 256, 256, 256
 
     with timer('yxt_dft'):
-        result = icsdll.yxt_dft(numpy.moveaxis(data, 0, -1), samples=5)
+        result = yxt_dft(numpy.moveaxis(data, 0, -1), samples=5)
 
     with timer('yxt_dft numpy'):
         expected = numpy.fft.fft(data, axis=0).astype('complex64')
@@ -934,7 +1040,7 @@ def timer(message):
     print(message, end=' ')
     start = time.time()
     yield
-    print('took {:1.0f} ms'.format(1000 * (time.time() - start)))
+    print(f'took {1000 * (time.time() - start):1.0f} ms')
 
 
 def runall():
@@ -956,11 +1062,12 @@ def runall():
 if __name__ == '__main__':
     if os.environ.get('WINGDB_ACTIVE') or os.environ.get('TERM_PROGRAM'):
         # running in IDE
-        sys.path = ['..'] + sys.path
+        sys.path = ['..', *sys.path]
+
+        from matplotlib import pyplot
 
         import icsdll
-        from icsdll import *  # noqa
-        from matplotlib import pyplot
+        from icsdll import *  # noqa: F403
 
         runall()
     else:
@@ -968,10 +1075,10 @@ if __name__ == '__main__':
         import warnings
 
         import icsdll
-        from icsdll import *  # noqa
+        from icsdll import *  # noqa: F403
 
-        # warnings.simplefilter('always')  # noqa
-        warnings.filterwarnings('ignore', category=ImportWarning)  # noqa
+        # warnings.simplefilter('always')
+        warnings.filterwarnings('ignore', category=ImportWarning)
         argv = sys.argv
         # argv.append('--cov=icsdll')
         argv.append('--verbose')
@@ -979,18 +1086,21 @@ if __name__ == '__main__':
 else:
     # pytest
     import icsdll
-    from icsdll import (  # IcsError,; xyt,; nlsp,; yxt_dft,; zyx_deconv,; nextpow2,
+    from icsdll import (
         API,
         bins2times,
         circle,
         ipcf_nlsp_1dpcf,
         logbins,
+        nextpow2,
         numpy_correlate,
+        numpy_correlate1d,
         points2distances,
         radial,
         rfftnd,
         yxt_apcf,
         yxt_correct_bleaching,
+        yxt_dft,
         yxt_imsd,
         yxt_ipcf,
         yxt_lstics,
