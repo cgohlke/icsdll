@@ -1,9 +1,8 @@
 /* test_lstics.cpp */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 #include "ics.h"
 
@@ -26,18 +25,20 @@ main()
         shape[0],
         shape[1],
         shape[2]);
-    size_t data_size = shape[0] * shape[1] * shape[2] * sizeof(uint16_t);
+    size_t data_size =
+        static_cast<size_t>(shape[0]) * shape[1] * shape[2] * sizeof(uint16_t);
+    constexpr ssize_t su = static_cast<ssize_t>(sizeof(uint16_t));
     ssize_t strides[3] = {
-        /* y */ (ssize_t)sizeof(uint16_t) * shape[1],
-        /* x */ (ssize_t)sizeof(uint16_t),
-        /* t */ (ssize_t)sizeof(uint16_t) * shape[1] * shape[0],
+        /* y */ su * shape[1],
+        /* x */ su,
+        /* t */ su * shape[1] * shape[0],
     };
 
     // allocate buffer to contain the whole file
-    uint16_t *data = (uint16_t *)malloc(data_size);
+    uint16_t *data = static_cast<uint16_t *>(malloc(data_size));
     if (data == NULL) {
         fputs("Memory error: data", stderr);
-        exit(1);
+        return 1;
     }
 
     // open input file
@@ -45,13 +46,16 @@ main()
     errno_t err = fopen_s(&pfile, "Simulation_Channel.bin", "rb");
     if (err != 0) {
         fputs("File open error", stderr);
-        exit(2);
+        free(data);
+        return 2;
     }
     // read file into data array
     size_t result = fread(data, 1, data_size, pfile);
     if (result != data_size) {
         fputs("File read error", stderr);
-        exit(3);
+        fclose(pfile);
+        free(data);
+        return 3;
     }
     // close file
     fclose(pfile);
@@ -69,24 +73,27 @@ main()
         status = yxt_subtract_immobile_H(data, shape, strides, nthreads);
         if (status != ICS_OK) {
             fputs("yxt_subtract_immobile_H failed", stderr);
-            exit(7);
+            free(data);
+            return 4;
         }
-        duration = ((double)(clock() - t)) / CLOCKS_PER_SEC;
+        duration = (static_cast<double>(clock() - t)) / CLOCKS_PER_SEC;
         printf("Subtract immobile fraction: %f s\n", duration);
     }
 
     t = clock();
 
     // line coordinates
-    ssize_t *lines = (ssize_t *)malloc(
-        linesshape[0] * linesshape[1] * linesshape[2] * sizeof(ssize_t));
+    ssize_t *lines = static_cast<ssize_t *>(malloc(
+        static_cast<size_t>(linesshape[0]) * linesshape[1] * linesshape[2] *
+        sizeof(ssize_t)));
     if (lines == NULL) {
         fputs("Memory error: lines", stderr);
-        exit(7);
+        free(data);
+        return 5;
     }
     // double offset[2] = { -1.0, -1.0 };
-    ssize_t npoints =
-        radial(lines, linesshape[0], linesshape[1], NULL, ICS_RADIUS);
+    /* ssize_t npoints = */
+    radial(lines, linesshape[0], linesshape[1], NULL, ICS_RADIUS);
     /*
     printf("Lines");
     for (int i = 0; i < npoints *2; i+=2) {
@@ -99,7 +106,9 @@ main()
     yxt_handle handle = yxt_new(shape);
     if (handle == NULL) {
         fputs("Memory error: yxt_handle", stderr);
-        exit(4);
+        free(lines);
+        free(data);
+        return 6;
     }
 
     // get handle shape; tsize is cropped to power of two
@@ -111,15 +120,18 @@ main()
         shape[2]);
 
     // log-bins array
-    ssize_t *bins = (ssize_t *)malloc(nbins * sizeof(ssize_t));
+    ssize_t *bins = static_cast<ssize_t *>(malloc(nbins * sizeof(ssize_t)));
     if (bins == NULL) {
         fputs("Memory error: bins", stderr);
-        exit(6);
+        yxt_del(handle);
+        free(lines);
+        free(data);
+        return 7;
     }
     nbins = logbins(shape[2] / 2, nbins, bins);
     printf("Bins");
-    for (int i = 0; i < nbins; i++) {
-        printf(" %d", (int)bins[i]);
+    for (ssize_t i = 0; i < nbins; i++) {
+        printf(" %zd", bins[i]);
     }
     printf("\n");
 
@@ -140,34 +152,45 @@ main()
         outshape[2],
         outshape[3],
         outshape[4]);
-    ssize_t out_size =
+    ssize_t out_count =
         outshape[0] * outshape[1] * outshape[2] * outshape[3] * outshape[4];
-    float *out = (float *)malloc(out_size * sizeof(float));
+    size_t out_bytes = static_cast<size_t>(out_count) * sizeof(float);
+    float *out = static_cast<float *>(malloc(out_bytes));
     if (out == NULL) {
         fputs("Memory error: out", stderr);
-        exit(5);
+        yxt_del(handle);
+        free(bins);
+        free(lines);
+        free(data);
+        return 8;
     }
+    constexpr ssize_t sf = static_cast<ssize_t>(sizeof(float));
     ssize_t outstrides[5] = {
-        (ssize_t)sizeof(float) * outshape[4] * outshape[3] * outshape[2] *
-            outshape[1],
-        (ssize_t)sizeof(float) * outshape[4] * outshape[3] * outshape[2],
-        (ssize_t)sizeof(float) * outshape[4] * outshape[3],
-        (ssize_t)sizeof(float) * outshape[4],
-        (ssize_t)sizeof(float),
+        sf * outshape[4] * outshape[3] * outshape[2] * outshape[1],
+        sf * outshape[4] * outshape[3] * outshape[2],
+        sf * outshape[4] * outshape[3],
+        sf * outshape[4],
+        sf,
     };
     // initialize output to something non-zero
-    for (ssize_t i = 0; i < out_size; i++) {
+    for (ssize_t i = 0; i < out_count; i++) {
         out[i] = 1.11f;
     }
 
     // create a mask
-    int32_t *mask = (int32_t *)malloc(shape[0] * shape[1] * sizeof(float));
+    constexpr ssize_t si = static_cast<ssize_t>(sizeof(int32_t));
+    int32_t *mask = static_cast<int32_t *>(
+        malloc(static_cast<size_t>(shape[0]) * shape[1] * sizeof(int32_t)));
     if (mask == NULL) {
         fputs("Memory error: mask", stderr);
-        exit(6);
+        yxt_del(handle);
+        free(out);
+        free(bins);
+        free(lines);
+        free(data);
+        return 9;
     }
-    ssize_t maskstrides[] = {
-        (ssize_t)sizeof(int32_t) * shape[1], (ssize_t)sizeof(int32_t)};
+    ssize_t maskstrides[] = {si * shape[1], si};
     for (ssize_t i = 0; i < shape[0]; i++) {
         for (ssize_t j = 0; j < shape[1]; j++) {
             mask[i * shape[1] + j] = 1;  // ((i < 32) && (j < 32)) ? 1 : 0;
@@ -197,32 +220,52 @@ main()
 
     if (status != ICS_OK) {
         fputs("yxt_lstics_Hf failed", stderr);
-        exit(8);
+        yxt_del(handle);
+        free(mask);
+        free(out);
+        free(bins);
+        free(lines);
+        free(data);
+        return 10;
     }
-    duration = ((double)(clock() - t)) / CLOCKS_PER_SEC;
+    duration = (static_cast<double>(clock() - t)) / CLOCKS_PER_SEC;
     printf("Duration: %f s\n", duration);
 
     // open output file
     err = fopen_s(&pfile, "Simulation_Channel.lstics.bin", "wb");
     if (err != 0) {
         fputs("File open error", stderr);
-        exit(9);
+        yxt_del(handle);
+        free(mask);
+        free(out);
+        free(bins);
+        free(lines);
+        free(data);
+        return 11;
     }
     // write out array to file
-    out_size *= sizeof(float);
-    result = fwrite(out, 1, out_size, pfile);
-    if (result != out_size) {
+    result = fwrite(out, 1, out_bytes, pfile);
+    if (result != out_bytes) {
         fputs("File write error", stderr);
-        exit(10);
+        fclose(pfile);
+        yxt_del(handle);
+        free(mask);
+        free(out);
+        free(bins);
+        free(lines);
+        free(data);
+        return 12;
     }
     // close file
     fclose(pfile);
 
     // close handle and free memory
     yxt_del(handle);
-    free(data);
-    free(out);
     free(mask);
+    free(out);
+    free(bins);
+    free(lines);
+    free(data);
 
     return 0;
 }
