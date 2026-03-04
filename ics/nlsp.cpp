@@ -2,7 +2,7 @@
 
 Implementation of fitting functions for the ICS library.
 
-Copyright (c) 2016-2025, Christoph Gohlke
+Copyright (c) 2016-2026, Christoph Gohlke
 This source code is distributed under the BSD 3-Clause license.
 
 Refer to the header file 'ics.h' for documentation and license.
@@ -11,8 +11,8 @@ Refer to the header file 'ics.h' for documentation and license.
 
 #include "mkl_types.h"
 #include <omp.h>
-#include <stdlib.h>
-#include <math.h>
+#include <cstdlib>
+#include <cmath>
 #include <algorithm>
 #include <limits>
 
@@ -39,7 +39,7 @@ nlsp_1dpcf(MKL_INT *m, MKL_INT *n, double *x, double *f, void *extra)
             f[i] = g0;
         }
         else {
-            f[i] = g0 * exp(-d2 / (df + w2));  // g(tau*gaussian
+            f[i] = g0 * exp(-d2 / (df + w2));  // g(tau) * gaussian
         }
     }
     if (yy != NULL) {
@@ -64,6 +64,18 @@ shape : ssize_t*
 */
 nlsp::nlsp(int model, ssize_t *shape)
 {
+    // initialize pointers to NULL for safe cleanup on partial allocation
+    // failure
+    x_ = NULL;
+    y_ = NULL;
+    fvec_ = NULL;
+    fjac_ = NULL;
+    lw_ = NULL;
+    up_ = NULL;
+    extra_ = NULL;
+    handle_ = NULL;
+    handle_bc_ = NULL;
+
     switch (model) {
         case ICS_NLSP_1DPCF:
             objective_ = &nlsp_1dpcf;
@@ -84,30 +96,38 @@ nlsp::nlsp(int model, ssize_t *shape)
         shape_[i] = s;
         product *= s;
     }
-    if (product > 2147483647) {
+    if (product > (ssize_t)std::numeric_limits<MKL_INT>::max()) {
         throw ICS_VALUE_ERROR;
     }
     m_ = (MKL_INT)product;
 
     // memory allocation
+    // pointers are pre-initialized to NULL so destructor can safely
+    // free partial allocations if any mkl_malloc fails
     x_ = (double *)mkl_malloc(sizeof(double) * n_, 64);
-    if (x_ == NULL)
-        throw ICS_MEMORY_ERROR;
     y_ = (double *)mkl_malloc(sizeof(double) * m_, 64);
-    if (y_ == NULL)
-        throw ICS_MEMORY_ERROR;
     fvec_ = (double *)mkl_malloc(sizeof(double) * m_, 64);
-    if (fvec_ == NULL)
-        throw ICS_MEMORY_ERROR;
     fjac_ = (double *)mkl_malloc(sizeof(double) * m_ * n_, 64);
-    if (fjac_ == NULL)
-        throw ICS_MEMORY_ERROR;
     lw_ = (double *)mkl_malloc(sizeof(double) * n_, 64);
-    if (lw_ == NULL)
-        throw ICS_MEMORY_ERROR;
     up_ = (double *)mkl_malloc(sizeof(double) * n_, 64);
-    if (up_ == NULL)
+    if (x_ == NULL || y_ == NULL || fvec_ == NULL || fjac_ == NULL ||
+        lw_ == NULL || up_ == NULL) {
+        // destructor is NOT called when constructor throws;
+        // must free any successful allocations here
+        if (up_ != NULL)
+            mkl_free(up_);
+        if (lw_ != NULL)
+            mkl_free(lw_);
+        if (fjac_ != NULL)
+            mkl_free(fjac_);
+        if (fvec_ != NULL)
+            mkl_free(fvec_);
+        if (y_ != NULL)
+            mkl_free(y_);
+        if (x_ != NULL)
+            mkl_free(x_);
         throw ICS_MEMORY_ERROR;
+    }
 
     eps_jac_ = 1e-10;
     for (int i = 0; i < 6; i++) {
@@ -119,15 +139,15 @@ nlsp::nlsp(int model, ssize_t *shape)
     rs_ = 0.0;
 
     // set initial values
-    for (int i = 0; i < m_; i++) {
+    for (MKL_INT i = 0; i < m_; i++) {
         fvec_[i] = 0.0;
     }
-    for (int i = 0; i < m_ * n_; i++) {
+    for (MKL_INT i = 0; i < m_ * n_; i++) {
         fjac_[i] = 0.0;
     }
 
     // set guess and bounds
-    for (int i = 0; i < n_; i++) {
+    for (MKL_INT i = 0; i < n_; i++) {
         x_[i] = 0.0;
         lw_[i] = -1e9;
         up_[i] = 1e9;
@@ -242,36 +262,36 @@ nlsp::solve(
     const ssize_t stride0 = strides[0];
     char *pdata = (char *)data;
     if (ndim_ == 1) {
-        for (int i = 0; i < m_; i++) {
+        for (MKL_INT i = 0; i < m_; i++) {
             y_[i] = (double)(*((Ti *)pdata));
             pdata += stride0;
         }
     }
     else {
         // TODO: implement 2 and 3 dimensions
-        throw ICS_NOTIMPLEMENTD_ERROR;
+        throw ICS_NOTIMPLEMENTED_ERROR;
     }
     extra_->y = (void *)y_;
     extra_->x = extra;
 
     // initialize buffers
-    for (int i = 0; i < m_; i++) {
+    for (MKL_INT i = 0; i < m_; i++) {
         fvec_[i] = 0.0;
     }
-    for (int i = 0; i < m_ * n_; i++) {
+    for (MKL_INT i = 0; i < m_ * n_; i++) {
         fjac_[i] = 0.0;
     }
 
     // set initial guess
     if (guess != NULL) {
-        for (int i = 0; i < n_; i++) {
+        for (MKL_INT i = 0; i < n_; i++) {
             x_[i] = guess[i];
         }
     }
 
     // set bounds
     if (bounds != NULL) {
-        for (int i = 0; i < n_; i++) {
+        for (MKL_INT i = 0; i < n_; i++) {
             lw_[i] = bounds[2 * i];
             up_[i] = bounds[2 * i + 1];
         }
@@ -359,7 +379,7 @@ nlsp::solve(
 
     // copy solution
     if (solution != NULL) {
-        for (int i = 0; i < n_; i++) {
+        for (MKL_INT i = 0; i < n_; i++) {
             solution[i] = x_[i];
         }
     }
@@ -381,14 +401,14 @@ nlsp::eval(To *data, const ssize_t *strides)
     const ssize_t stride0 = strides[0];
     char *pdata = (char *)data;
     if (ndim_ == 1) {
-        for (int i = 0; i < m_; i++) {
+        for (MKL_INT i = 0; i < m_; i++) {
             *((To *)pdata) = (To)y_[i];
             pdata += stride0;
         }
     }
     else {
         // TODO: implement 2 and 3 dimensions
-        throw ICS_NOTIMPLEMENTD_ERROR;
+        throw ICS_NOTIMPLEMENTED_ERROR;
     }
 }
 
@@ -598,7 +618,7 @@ ipcf_nlsp_1dpcf(
         }
 #pragma omp for
         for (ssize_t i = 0; i < shape[0]; i++) {
-            if ((worker == NULL) || (extra == NULL))
+            if ((worker == NULL) || (extra == NULL) || (solution == NULL))
                 continue;
             for (ssize_t j = 0; j < shape[1]; j++) {
                 if (average) {
@@ -656,10 +676,8 @@ ipcf_nlsp_1dpcf(
                     if (bifx) {
                         // evaluate
                         worker->eval(
-                            (To *)(pifx
-                                   + i * stridesfx[0]
-                                   + j * stridesfx[1]
-                                   + stridesfx[3]),
+                            (To *)(pifx + i * stridesfx[0] + j * stridesfx[1] +
+                                   stridesfx[3]),
                             &stridesfx[3]);  // skip first point
                     }
                     if (bix) {
@@ -690,12 +708,9 @@ ipcf_nlsp_1dpcf(
 
                 // non-average mode
                 for (ssize_t k = 0; k < shape[2]; k++) {
-                    const Ti *d = (Ti *)(
-                        pipcf
-                        + i * strides[0]
-                        + j * strides[1]
-                        + k * strides[2]
-                        + strides[3]);  // skip first point
+                    const Ti *d = (Ti *)(pipcf + i * strides[0] +
+                                         j * strides[1] + k * strides[2] +
+                                         strides[3]);  // skip first point
                     if (isnan(d[0])) {
                         // skip masked
                         continue;
@@ -722,11 +737,8 @@ ipcf_nlsp_1dpcf(
                     if (bifx) {
                         // evaluate
                         worker->eval(
-                            (To *)(pifx
-                                   + i * stridesfx[0]
-                                   + j * stridesfx[1]
-                                   + k * stridesfx[2]
-                                   + stridesfx[3]),
+                            (To *)(pifx + i * stridesfx[0] + j * stridesfx[1] +
+                                   k * stridesfx[2] + stridesfx[3]),
                             &stridesfx[3]);  // skip first point
                     }
                     if (bix) {
@@ -767,9 +779,9 @@ ipcf_nlsp_1dpcf(
             mkl_free(solution);
     }
     if (bounds_ != NULL)
-        delete bounds_;
+        delete[] bounds_;
     if (eps_ != NULL)
-        delete eps_;
+        delete[] eps_;
 
     /* Release internal Intel(R) MKL memory that might be used for
     computations. NOTE: It is important to call the routine below to avoid
@@ -794,7 +806,7 @@ void
 nlsp_del(nlsp_handle handle)
 {
     try {
-        delete reinterpret_cast<nlsp_handle>(handle);
+        delete reinterpret_cast<nlsp *>(handle);
     }
     catch (...) {
         ;
@@ -804,7 +816,7 @@ nlsp_del(nlsp_handle handle)
 int
 nlsp_solve_f(
     nlsp_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
     void *extra,
     double *guess,
@@ -827,7 +839,7 @@ nlsp_solve_f(
 int
 nlsp_solve_d(
     nlsp_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
     void *extra,
     double *guess,
