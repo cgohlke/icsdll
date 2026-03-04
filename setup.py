@@ -10,15 +10,20 @@ import sys
 from setuptools import setup
 from setuptools._distutils import ccompiler
 
-ONEAPI_ROOT = os.environ.get('ONEAPI_ROOT', r'C:\PROGRA~2\Intel\oneAPI')
+try:
+    from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
 
-if (
-    sys.platform != 'win32'
-    or ('64 bit' not in sys.version)
-    or sys.version_info[0] < 3
-    or sys.version_info[1] < 10
-):
-    raise RuntimeError('icsdll requires 64-bit Python>=3.11 for Windows')
+    class bdist_wheel(_bdist_wheel):  # type: ignore[no-redef]
+        """Override wheel tag to py3-none-win_amd64."""
+
+        def get_tag(self) -> tuple[str, str, str]:
+            return 'py3', 'none', 'win_amd64'
+
+    cmdclass: dict[str, object] = {'bdist_wheel': bdist_wheel}
+except ImportError:
+    cmdclass = {}
+
+ONEAPI_ROOT = os.environ.get('ONEAPI_ROOT', r'C:\PROGRA~2\Intel\oneAPI')
 
 
 def search(pattern: str, string: str, flags: int = 0) -> str:
@@ -60,9 +65,11 @@ readme = search(
     re.MULTILINE | re.DOTALL,
 )
 readme = '\n'.join(
-    [description, '=' * len(description)] + readme.splitlines()[1:]
+    [description, '=' * len(description), *readme.splitlines()[1:]]
 )
 
+
+kwargs: dict[str, object] = {}
 
 if 'sdist' in sys.argv:
     # update LICENSE and README files
@@ -81,13 +88,16 @@ if 'sdist' in sys.argv:
         fh.write('BSD-3-Clause license\n\n')
         fh.write(license)
 
-else:
-    # build DLL
-
+elif (
+    sys.platform == 'win32'
+    and '64 bit' in sys.version
+    and sys.version_info[:2] >= (3, 11)
+):
+    # build DLL for 64-bit Windows
     for f in glob.glob(os.path.join('icsdll', 'ICSx64.*')):
         try:
             os.remove(f)
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     sources = [
@@ -122,9 +132,17 @@ else:
         ],
         library_dirs=[ONEAPI_ROOT + '/mkl/latest/lib'],
     )
+    kwargs = {
+        'package_data': {'icsdll': ['ICSx64.dll', '*.dll']},
+        'libraries': [('', {'sources': []})],  # sets ispurelib = False
+    }
+else:
+    kwargs = {}
+
 
 setup(
     name='icsdll',
+    cmdclass=cmdclass,
     version=version,
     description=description,
     long_description=readme,
@@ -140,8 +158,6 @@ setup(
     python_requires='>=3.11',
     install_requires=['numpy'],
     packages=['icsdll'],
-    package_data={'icsdll': ['ICSx64.dll', '*.dll']},
-    libraries=[('', {'sources': []})],  # sets ispurelib = False
     license='BSD-3-Clause',
     zip_safe=False,
     platforms=['Windows'],
@@ -150,11 +166,12 @@ setup(
         'Intended Audience :: Science/Research',
         'Intended Audience :: Developers',
         'Operating System :: Microsoft :: Windows',
-        'Programming Language :: C',
+        'Programming Language :: C++',
         'Programming Language :: Python :: 3 :: Only',
         'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
         'Programming Language :: Python :: 3.13',
         'Programming Language :: Python :: 3.14',
     ],
+    **kwargs,
 )
