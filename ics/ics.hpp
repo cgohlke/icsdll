@@ -2,12 +2,18 @@
 
 Common inlined functions for the ICS library.
 
-Copyright (c) 2016-2025, Christoph Gohlke
+Copyright (c) 2016-2026, Christoph Gohlke
 This source code is distributed under the BSD 3-Clause license.
 
 Refer to the header file 'ics.h' for documentation and license.
 
 */
+
+#ifndef ICS_HPP
+#define ICS_HPP
+
+#include <algorithm>
+#include <iterator>
 
 // number of bytes to align mkl_malloc
 #define MKL_ALIGN 64
@@ -32,14 +38,6 @@ triangular_number(const ssize_t n, int diag);
 void
 triangular_number_coordinates(
     const ssize_t n, const ssize_t tn, ssize_t *x, ssize_t *y, int diag);
-
-/* Return maximum of two numbers */
-template <typename T>
-inline const T &
-max(const T &a, const T &b)
-{
-    return (a < b) ? b : a;
-}
 
 /* Return if number is a power of 2 */
 inline int
@@ -94,11 +92,12 @@ template <typename T>
 inline void
 reverse(T *a, const ssize_t size)
 {
-    for (ssize_t i = 0, j = size - 1; i < size / 2; i++, j--) {
-        const T t = a[i];
-        a[i] = a[j];
-        a[j] = t;
-    }
+    std::reverse(a, a + size);
+    // for (ssize_t i = 0, j = size - 1; i < size / 2; i++, j--) {
+    //     const T t = a[i];
+    //     a[i] = a[j];
+    //     a[j] = t;
+    // }
 }
 
 /* inline scale vector */
@@ -106,37 +105,38 @@ template <typename T>
 inline void
 normalize(T *a, const ssize_t size, const T scale)
 {
-    // #pragma omp simd
-    for (ssize_t i = 0; i < size; i++) {
-        a[i] *= scale;
-    }
+    std::transform(a, a + size, a, [scale](T v) { return v * scale; });
+    // for (ssize_t i = 0; i < size; i++) {
+    //     a[i] *= scale;
+    // }
 }
 
 template <typename T>
 inline void
 normalize(T *a, const ssize_t size, const T scale, const T offset)
 {
-    // #pragma omp simd
-    for (ssize_t i = 0; i < size; i++) {
-        a[i] = a[i] * scale + offset;
-    }
+    std::transform(
+        a, a + size, a, [scale, offset](T v) { return v * scale + offset; });
+    // for (ssize_t i = 0; i < size; i++) {
+    //     a[i] = a[i] * scale + offset;
+    // }
 }
 
 /* copy vector `b` to `a` */
 template <typename Ti, typename To>
 inline void
-copy(To *r, Ti *b, const ssize_t size)
+copy(To *r, const Ti *b, const ssize_t size)
 {
-    // #pragma omp simd
-    for (ssize_t i = 0; i < size; i++) {
-        r[i] = (To)b[i];
-    }
+    std::transform(b, b + size, r, [](Ti v) { return (To)v; });
+    // for (ssize_t i = 0; i < size; i++) {
+    //     r[i] = (To)b[i];
+    // }
 }
 
 /* copy vector `b` to strided `a` */
 template <typename Ti, typename To>
 inline void
-copy(To *a, Ti *b, const ssize_t size, const ssize_t stride)
+copy(To *a, const Ti *b, const ssize_t size, const ssize_t stride)
 {
     char *p = (char *)a;
     for (ssize_t i = 0; i < size; i++) {
@@ -148,34 +148,40 @@ copy(To *a, Ti *b, const ssize_t size, const ssize_t stride)
 /* copy reverse of vector `b` to `r` */
 template <typename Ti, typename To>
 inline void
-copy_r(To *r, Ti *b, const ssize_t size)
+copy_r(To *r, const Ti *b, const ssize_t size)
 {
-    // #pragma omp simd
-    for (ssize_t i = 0, j = size - 1; i < size; i++, j--) {
-        r[i] = (To)b[j];
-    }
+    std::transform(
+        std::make_reverse_iterator(b + size),
+        std::make_reverse_iterator(b),
+        r,
+        [](Ti v) { return (To)v; });
+    // for (ssize_t i = 0, j = size - 1; i < size; i++, j--) {
+    //     r[i] = (To)b[j];
+    // }
 }
 
 /* copy scaled vector `b` to `r` */
 template <typename Ti, typename To>
 inline void
-copy(To *ar, Ti *b, const ssize_t size, const Ti scale)
+copy(To *r, const Ti *b, const ssize_t size, const Ti scale)
 {
-    // #pragma omp simd
-    for (ssize_t i = 0; i < size; i++) {
-        r[i] = (To)(b[i] * scale);
-    }
+    std::transform(b, b + size, r, [scale](Ti v) { return (To)(v * scale); });
+    // for (ssize_t i = 0; i < size; i++) {
+    //     r[i] = (To)(b[i] * scale);
+    // }
 }
 
 /* copy scaled and shifted vector `b` to `r` */
 template <typename Ti, typename To>
 inline void
-copy(To *r, Ti *b, const ssize_t size, const Ti scale, const Ti offset)
+copy(To *r, const Ti *b, const ssize_t size, const Ti scale, const Ti offset)
 {
-    // #pragma omp simd
-    for (ssize_t i = 0; i < size; i++) {
-        r[i] = (To)(b[i] * scale + offset);
-    }
+    std::transform(b, b + size, r, [scale, offset](Ti v) {
+        return (To)(v * scale + offset);
+    });
+    // for (ssize_t i = 0; i < size; i++) {
+    //     r[i] = (To)(b[i] * scale + offset);
+    // }
 }
 
 /* 1D multiply `a` by its complex conjugate inplace */
@@ -362,10 +368,8 @@ selected(
     }
 
     if (mode & ICS_MASK_CENTER) {
-        const Tm *m = (Tm *)(
-            (char *)mask
-            + (y + length / 2) * strides[0]
-            + (x + width / 2) * strides[1]);
+        const Tm *m = (Tm *)((char *)mask + (y + length / 2) * strides[0] +
+                             (x + width / 2) * strides[1]);
         return m[0] != (Tm)0;
     }
 
@@ -459,3 +463,5 @@ add_float(double *data, const Tf value)
 {
     *data += (double)value;
 }
+
+#endif /* ICS_HPP */
