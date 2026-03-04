@@ -5,14 +5,14 @@ Implementation of the rfft1d, rfft2d, and rfft3d classes for the ICS library.
 The rfft#d classes implement 1D, 2D, and 3D auto- and cross-correlation using
 the Intel MKL library.
 
-Copyright (c) 2016-2025, Christoph Gohlke
+Copyright (c) 2016-2026, Christoph Gohlke
 This source code is distributed under the BSD 3-Clause license.
 
 Refer to the header file 'ics.h' for documentation and license.
 
 */
 
-#include <math.h>
+#include <cmath>
 #include <algorithm>
 
 #include "ics.h"
@@ -39,23 +39,34 @@ rfft1d::rfft1d(const ssize_t shape0, const int mode)
 
     // initialize MKL FFT descriptor for inplace 1D real DFT
     MKL_LONG status;
-    status = DftiCreateDescriptor(
-        &dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 1, (MKL_LONG)n0_);
-    if (status)
-        throw status;
-    status = DftiSetValue(
-        dfti_handle_, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
-    if (status)
-        throw status;
-    status = DftiCommitDescriptor(dfti_handle_);
-    if (status)
-        throw status;
+    try {
+        status = DftiCreateDescriptor(
+            &dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 1, (MKL_LONG)n0_);
+        if (status)
+            throw status;
+        status = DftiSetValue(
+            dfti_handle_, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
+        if (status)
+            throw status;
+        status =
+            DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
+        if (status)
+            throw status;
+        status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
+        if (status)
+            throw status;
+        status = DftiCommitDescriptor(dfti_handle_);
+        if (status)
+            throw status;
+    }
+    catch (...) {
+        free_();
+        if (dfti_handle_) {
+            DftiFreeDescriptor(&dfti_handle_);
+            dfti_handle_ = NULL;
+        }
+        throw;
+    }
 }
 
 /* Class destructor */
@@ -245,21 +256,32 @@ rfft2d::rfft2d(const ssize_t shape0, const ssize_t shape1, const int mode)
     MKL_LONG status;
     MKL_LONG length[] = {(MKL_LONG)n0_, (MKL_LONG)n1_};
 
-    status =
-        DftiCreateDescriptor(&dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 2, length);
-    if (status)
-        throw status;
-    status = DftiSetValue(
-        dfti_handle_, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
-    if (status)
-        throw status;
-    set_forward_strides_();
+    try {
+        status = DftiCreateDescriptor(
+            &dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 2, length);
+        if (status)
+            throw status;
+        status = DftiSetValue(
+            dfti_handle_, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
+        if (status)
+            throw status;
+        status =
+            DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
+        if (status)
+            throw status;
+        status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
+        if (status)
+            throw status;
+        set_forward_strides_();
+    }
+    catch (...) {
+        free_();
+        if (dfti_handle_) {
+            DftiFreeDescriptor(&dfti_handle_);
+            dfti_handle_ = NULL;
+        }
+        throw;
+    }
 }
 
 /* Class destructor */
@@ -408,16 +430,16 @@ void
 rfft2d::copy_output_(
     T *out, double *a, const double scale, const double offset)
 {
+    if (out == NULL) {
+        throw ICS_VALUE_ERROR;
+    }
+
     T *pout = out;
     const ssize_t n0 = n0_;
     const ssize_t n1 = n1_;
     const ssize_t s0 = rstrides_[1];
     const ssize_t h0 = n0 / 2;
     const ssize_t h1 = n1 / 2;
-
-    if (out == NULL) {
-        throw ICS_VALUE_ERROR;
-    }
 
     if ((mode_ & ICS_AXIS0) && (mode_ & ICS_AXIS1)) {
         // do not center any axis
@@ -502,8 +524,8 @@ rfft2d::copy_input_(
     const ssize_t s = strides[2];
 
     for (ssize_t i = 0; i < n0_; i++) {  // loop over points
-        double *pdata = (double *)data + (points[2 * i + 1] * strides[0]) +
-                        (points[2 * i] * strides[1]);
+        const double *pdata = data + (points[2 * i + 1] * strides[0]) +
+                              (points[2 * i] * strides[1]);
         for (ssize_t j = 0; j < n1_; j++) {  // loop over time axis
             *a++ = *pdata;
             pdata += s;
@@ -622,22 +644,32 @@ rfft3d::rfft3d(
     MKL_LONG status;
     MKL_LONG length[] = {(MKL_LONG)n0_, (MKL_LONG)n1_, (MKL_LONG)n2_};
 
-    status =
-        DftiCreateDescriptor(&dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 3, length);
-    if (status)
-        throw status;
-    status = DftiSetValue(
-        dfti_handle_, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
-    if (status)
-        throw status;
-
-    set_forward_strides_();
+    try {
+        status = DftiCreateDescriptor(
+            &dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 3, length);
+        if (status)
+            throw status;
+        status = DftiSetValue(
+            dfti_handle_, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
+        if (status)
+            throw status;
+        status =
+            DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
+        if (status)
+            throw status;
+        status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
+        if (status)
+            throw status;
+        set_forward_strides_();
+    }
+    catch (...) {
+        free_();
+        if (dfti_handle_) {
+            DftiFreeDescriptor(&dfti_handle_);
+            dfti_handle_ = NULL;
+        }
+        throw;
+    }
 }
 
 /* Class destructor */
@@ -740,7 +772,7 @@ template <typename Ti, typename To>
 void
 rfft3d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
 {
-    if ((data == NULL) || (out == NULL) || (strides == NULL)) {
+    if ((data == NULL) || (out == NULL)) {
         throw ICS_VALUE_ERROR;
     }
 
@@ -840,6 +872,10 @@ void
 rfft3d::copy_output_(
     T *out, double *a, const double scale, const double offset)
 {
+    if (out == NULL) {
+        throw ICS_VALUE_ERROR;
+    }
+
     T *pout = out;
     const ssize_t n0 = n0_;
     const ssize_t n1 = n1_;
@@ -849,10 +885,6 @@ rfft3d::copy_output_(
     const ssize_t h0 = n0 / 2;
     const ssize_t h1 = n1 / 2;
     const ssize_t h2 = n2 / 2;
-
-    if (out == NULL) {
-        throw ICS_VALUE_ERROR;
-    }
 
     if ((mode_ & ICS_AXIS0) && (mode_ & ICS_AXIS1) && (mode_ & ICS_AXIS2)) {
         // do not center any axis
@@ -864,23 +896,19 @@ rfft3d::copy_output_(
     }
 
     if ((mode_ & ICS_AXIS0) && (mode_ & ICS_AXIS1)) {
-        throw ICS_NOTIMPLEMENTD_ERROR;
-        return;
+        throw ICS_NOTIMPLEMENTED_ERROR;
     }
 
     if ((mode_ & ICS_AXIS0) && (mode_ & ICS_AXIS2)) {
-        throw ICS_NOTIMPLEMENTD_ERROR;
-        return;
+        throw ICS_NOTIMPLEMENTED_ERROR;
     }
 
     if ((mode_ & ICS_AXIS1) && (mode_ & ICS_AXIS2)) {
-        throw ICS_NOTIMPLEMENTD_ERROR;
-        return;
+        throw ICS_NOTIMPLEMENTED_ERROR;
     }
 
     if (mode_ & ICS_AXIS1) {
-        throw ICS_NOTIMPLEMENTD_ERROR;
-        return;
+        throw ICS_NOTIMPLEMENTED_ERROR;
     }
 
     if (mode_ & ICS_AXIS0) {
@@ -1066,8 +1094,8 @@ rfft3d::imsd(
     // h0 0 0
     for (ssize_t y = 0, i = 0; i < h0; y++, i++) {
         for (ssize_t x = 0, j = h1; j < n1_; x++, j++) {
-            To *pout = (To *)(
-                (char *)out + (y + h0) * stridesout[0] + x * stridesout[1]);
+            To *pout = (To *)((char *)out + (y + h0) * stridesout[0] +
+                              x * stridesout[1]);
             anscf(
                 a_ + i * s0 + j * s1,
                 pout,
@@ -1083,8 +1111,8 @@ rfft3d::imsd(
     // 0 h1 0
     for (ssize_t y = 0, i = h0; i < n0_; y++, i++) {
         for (ssize_t x = 0, j = 0; j < h1; x++, j++) {
-            To *pout = (To *)(
-                (char *)out + y * stridesout[0] + (x + h1) * stridesout[1]);
+            To *pout = (To *)((char *)out + y * stridesout[0] +
+                              (x + h1) * stridesout[1]);
             anscf(
                 a_ + i * s0 + j * s1,
                 pout,
@@ -1100,10 +1128,8 @@ rfft3d::imsd(
     // h0 h1 0
     for (ssize_t y = 0, i = 0; i < h0; y++, i++) {
         for (ssize_t x = 0, j = 0; j < h1; x++, j++) {
-            To *pout = (To *)(
-                (char *)out
-                + (y + h0) * stridesout[0]
-                + (x + h1) * stridesout[1]);
+            To *pout = (To *)((char *)out + (y + h0) * stridesout[0] +
+                              (x + h1) * stridesout[1]);
             anscf(
                 a_ + i * s0 + j * s1,
                 pout,
@@ -1135,7 +1161,7 @@ void
 rfft1d_del(rfft1d_handle handle)
 {
     try {
-        delete reinterpret_cast<rfft1d_handle>(handle);
+        delete handle;
     }
     catch (...) {
         ;
@@ -1146,7 +1172,7 @@ void
 rfft1d_mode(rfft1d_handle handle, int mode)
 {
     try {
-        reinterpret_cast<rfft1d_handle>(handle)->set_mode(mode);
+        handle->set_mode(mode);
     }
     catch (...) {
         ;
@@ -1156,7 +1182,7 @@ rfft1d_mode(rfft1d_handle handle, int mode)
 #define RFFT1D_AUTOCORRELATE(function_name, input_type, output_type) \
     int function_name(                                               \
         rfft1d_handle handle,                                        \
-        input_type *data,                                            \
+        const input_type *data,                                      \
         output_type *out,                                            \
         ssize_t *strides)                                            \
     {                                                                \
@@ -1187,8 +1213,8 @@ RFFT1D_AUTOCORRELATE(rfft1d_autocorrelate_Hd, uint16_t, double)
 #define RFFT1D_CROSSCORRELATE(function_name, input_type, output_type) \
     int function_name(                                                \
         rfft1d_handle handle,                                         \
-        input_type *data0,                                            \
-        input_type *data1,                                            \
+        const input_type *data0,                                      \
+        const input_type *data1,                                      \
         output_type *out,                                             \
         ssize_t *strides0,                                            \
         ssize_t *strides1)                                            \
@@ -1235,7 +1261,7 @@ void
 rfft2d_del(rfft2d_handle handle)
 {
     try {
-        delete reinterpret_cast<rfft2d_handle>(handle);
+        delete handle;
     }
     catch (...) {
         ;
@@ -1246,7 +1272,7 @@ void
 rfft2d_mode(rfft2d_handle handle, int mode)
 {
     try {
-        reinterpret_cast<rfft2d_handle>(handle)->set_mode(mode);
+        handle->set_mode(mode);
     }
     catch (...) {
         ;
@@ -1256,7 +1282,7 @@ rfft2d_mode(rfft2d_handle handle, int mode)
 #define RFFT2D_AUTOCORRELATE(function_name, input_type, output_type) \
     int function_name(                                               \
         rfft2d_handle handle,                                        \
-        input_type *data,                                            \
+        const input_type *data,                                      \
         output_type *out,                                            \
         ssize_t *strides)                                            \
     {                                                                \
@@ -1287,8 +1313,8 @@ RFFT2D_AUTOCORRELATE(rfft2d_autocorrelate_Hd, uint16_t, double)
 #define RFFT2D_CROSSCORRELATE(function_name, input_type, output_type) \
     int function_name(                                                \
         rfft2d_handle handle,                                         \
-        input_type *data0,                                            \
-        input_type *data1,                                            \
+        const input_type *data0,                                      \
+        const input_type *data1,                                      \
         output_type *out,                                             \
         ssize_t *strides0,                                            \
         ssize_t *strides1)                                            \
@@ -1320,8 +1346,8 @@ RFFT2D_CROSSCORRELATE(rfft2d_crosscorrelate_Hd, uint16_t, double)
 #define RFFT2D_LSTICS(function_name, output_type)            \
     int function_name(                                       \
         rfft2d_handle handle,                                \
-        double *data,                                        \
-        double *channel,                                     \
+        const double *data,                                  \
+        const double *channel,                               \
         ssize_t *strides,                                    \
         output_type *out,                                    \
         ssize_t *outstrides,                                 \
@@ -1372,7 +1398,7 @@ void
 rfft3d_del(rfft3d_handle handle)
 {
     try {
-        delete reinterpret_cast<rfft3d_handle>(handle);
+        delete handle;
     }
     catch (...) {
         ;
@@ -1383,7 +1409,7 @@ void
 rfft3d_mode(rfft3d_handle handle, int mode)
 {
     try {
-        reinterpret_cast<rfft3d_handle>(handle)->set_mode(mode);
+        handle->set_mode(mode);
     }
     catch (...) {
         ;
@@ -1393,7 +1419,7 @@ rfft3d_mode(rfft3d_handle handle, int mode)
 #define RFFT3D_AUTOCORRELATE(function_name, input_type, output_type) \
     int function_name(                                               \
         rfft3d_handle handle,                                        \
-        input_type *data,                                            \
+        const input_type *data,                                      \
         output_type *out,                                            \
         ssize_t *strides)                                            \
     {                                                                \
@@ -1424,8 +1450,8 @@ RFFT3D_AUTOCORRELATE(rfft3d_autocorrelate_Hd, uint16_t, double)
 #define RFFT3D_CROSSCORRELATE(function_name, input_type, output_type) \
     int function_name(                                                \
         rfft3d_handle handle,                                         \
-        input_type *data0,                                            \
-        input_type *data1,                                            \
+        const input_type *data0,                                      \
+        const input_type *data1,                                      \
         output_type *out,                                             \
         ssize_t *strides0,                                            \
         ssize_t *strides1)                                            \
@@ -1457,8 +1483,8 @@ RFFT3D_CROSSCORRELATE(rfft3d_crosscorrelate_Hd, uint16_t, double)
 #define RFFT3D_IMSD(function_name, output_type)            \
     int function_name(                                     \
         rfft3d_handle handle,                              \
-        double *data,                                      \
-        double *channel,                                   \
+        const double *data,                                \
+        const double *channel,                             \
         ssize_t *strides,                                  \
         output_type *out,                                  \
         ssize_t *outstrides,                               \
