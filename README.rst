@@ -23,8 +23,8 @@ time series data:
 - 1D DFTs of image stack
 
 :Author: `Christoph Gohlke <https://www.cgohlke.com>`_
-:License: BSD 3-Clause
-:Version: 2025.8.8
+:License: BSD-3-Clause
+:Version: 2026.3.3
 
 Requirements
 ------------
@@ -32,15 +32,23 @@ Requirements
 This revision was tested with the following requirements and dependencies
 (other versions may work):
 
-- `CPython <https://www.python.org>`_ 3.11.9, 3.12.10, 3.13.6 3.14.0rc 64-bit
-- `Numpy <https://pypi.org/project/numpy>`_ 2.3.2
+- `CPython <https://www.python.org>`_ 3.11.9, 3.12.10, 3.13.12, 3.14.3 64-bit
+- `Numpy <https://pypi.org/project/numpy>`_ 2.4.2
 - `Intel(r) oneAPI Math Kernel Library <https://software.intel.com/mkl>`_
-  2025.2 (build)
+  2025.3 (build)
 - `Visual Studio 2022 C++ compiler <https://visualstudio.microsoft.com/>`_
   (build)
 
 Revisions
 ---------
+
+2026.3.3
+
+- Rename class xyt to yxt to match the C API (breaking).
+- Enforce keyword-only arguments (breaking).
+- Fix code review issues.
+- Improve documentation.
+- Rebuild package with oneAPI MKL 2025.3.
 
 2025.8.8
 
@@ -97,7 +105,7 @@ Refer to the C++ header file and source code for function signatures.
 References
 ----------
 
-1. `ipcf.ipynb <https://github.com/cgohlke/ipcf.ipynb>`_
+1. `ipcf.ipynb <https://github.com/cgohlke/ipcf.ipynb>`_,
    Pair correlation function analysis of fluorescence fluctuations in
    big image time series using Python.
 2. `Globals for Images SimFCS <https://www.lfd.uci.edu/globals/>`_,
