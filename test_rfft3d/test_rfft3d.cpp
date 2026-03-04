@@ -24,22 +24,24 @@
 
 */
 
-#include <stdio.h>
+#include <cstdio>
 #include "ics.h"
 
 int
-main(int argc, char **argv)
+main()
 {
     ssize_t strides[] = {
         4 * 4 * sizeof(float), 4 * sizeof(float), sizeof(float)};
     float data[4 * 4 * 4];
-    for (int i = 0; i < 4 * 4 * 4; i++) data[i] = (float)i;
+    for (int i = 0; i < 4 * 4 * 4; i++) data[i] = static_cast<float>(i);
 
     rfft3d_handle handle = rfft3d_new(4, 4, 4, ICS_AXIS0 | ICS_MODE_FCS);
     if (handle == NULL)
-        return -1;
-    rfft3d_autocorrelate_ff(handle, data, data, strides);
+        return 1;
+    int status = rfft3d_autocorrelate_ff(handle, data, data, strides);
     rfft3d_del(handle);
+    if (status != ICS_OK)
+        return 2;
 
     for (int i = 0; i < 4 * 4 * 4;) {
         if (i % 4 == 0)
