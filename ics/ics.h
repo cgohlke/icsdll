@@ -1,7 +1,7 @@
 /* ics.h */
 
 /*
-Copyright (c) 2016-2025, Christoph Gohlke
+Copyright (c) 2016-2026, Christoph Gohlke
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -37,7 +37,7 @@ correlation spectroscopy.
 
 :Author: `Christoph Gohlke <https://www.cgohlke.com>`_
 :License: BSD 3-Clause
-:Version: 2025.1.6
+:Version: 2026.3.3
 
 Requirements
 ------------
@@ -55,6 +55,10 @@ mkl_intel_lp64.lib;mkl_core.lib;mkl_sequential.lib
 
 Revisions
 ---------
+
+2026.3.3
+
+- Fix code review issues.
 
 2025.1.6
 
@@ -147,7 +151,9 @@ typedef ptrdiff_t ssize_t;
 #define SSIZE_MIN INTPTR_MIN
 #endif
 
+#ifndef M_PI
 #define M_PI 3.14159265358979323846 /* pi */
+#endif
 
 #ifdef ICS_USEDLL
 #define ICS_API extern __declspec(dllimport)
@@ -164,7 +170,7 @@ typedef ptrdiff_t ssize_t;
 #define ICS_ERROR -1
 #define ICS_VALUE_ERROR -2
 #define ICS_MEMORY_ERROR -3
-#define ICS_NOTIMPLEMENTD_ERROR -4
+#define ICS_NOTIMPLEMENTED_ERROR -4
 
 #define ICS_VALUE_ERROR1 -201
 #define ICS_VALUE_ERROR2 -202
@@ -179,7 +185,7 @@ typedef ptrdiff_t ssize_t;
 #define ICS_MODE_DEFAULT 0
 #define ICS_MODE_TIME 1 /* do not center correlation results in axis 0/time */
 #define ICS_MODE_FCS 2  /* normalize correlation results according to FCS */
-#define ICS_MODE_CC 4  /* allocate second buffer for cross correlation */
+#define ICS_MODE_CC 4   /* allocate second buffer for cross correlation */
 
 #define ICS_AXIS0 1  /* do not center correlation results in axis 0 */
 #define ICS_AXIS1 8  /* do not center correlation results in axis 1 */
@@ -584,7 +590,7 @@ struct yxt {
         To *out,
         const ssize_t *outstrides,
         const ssize_t *block,
-        ssize_t *bins,
+        const ssize_t *bins,
         const ssize_t nbins,
         const double filter = 0.7,
         const int nthreads = 0);
@@ -604,7 +610,7 @@ struct yxt {
         const ssize_t *lines,
         const ssize_t *linesshape,
         const ssize_t *blocks,
-        ssize_t *bins,
+        const ssize_t *bins,
         const ssize_t nbins,
         const double filter = 0.7,
         const int nthreads = 0);
@@ -736,6 +742,8 @@ typedef struct nlsp *nlsp_handle;
 extern "C" {
 #endif
 
+ICS_API const char *ICS_VERSION;
+
 /* rfft1d class */
 ICS_API rfft1d_handle
 rfft1d_new(ssize_t shape0, int mode);
@@ -747,49 +755,49 @@ rfft1d_mode(rfft1d_handle, int mode);
 
 ICS_API int
 rfft1d_autocorrelate_dd(
-    rfft1d_handle, double *data, double *out, ssize_t *strides);
+    rfft1d_handle, const double *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_df(
-    rfft1d_handle, double *data, float *out, ssize_t *strides);
+    rfft1d_handle, const double *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_ff(
-    rfft1d_handle, float *data, float *out, ssize_t *strides);
+    rfft1d_handle, const float *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_fd(
-    rfft1d_handle, float *data, double *out, ssize_t *strides);
+    rfft1d_handle, const float *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_if(
-    rfft1d_handle, int *data, float *out, ssize_t *strides);
+    rfft1d_handle, const int *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_id(
-    rfft1d_handle, int *data, double *out, ssize_t *strides);
+    rfft1d_handle, const int *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_hf(
-    rfft1d_handle, int16_t *data, float *out, ssize_t *strides);
+    rfft1d_handle, const int16_t *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_hd(
-    rfft1d_handle, int16_t *data, double *out, ssize_t *strides);
+    rfft1d_handle, const int16_t *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_Hf(
-    rfft1d_handle, uint16_t *data, float *out, ssize_t *strides);
+    rfft1d_handle, const uint16_t *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_autocorrelate_Hd(
-    rfft1d_handle, uint16_t *data, double *out, ssize_t *strides);
+    rfft1d_handle, const uint16_t *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft1d_crosscorrelate_dd(
     rfft1d_handle,
-    double *data0,
-    double *data1,
+    const double *data0,
+    const double *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -797,8 +805,8 @@ rfft1d_crosscorrelate_dd(
 ICS_API int
 rfft1d_crosscorrelate_df(
     rfft1d_handle,
-    double *data0,
-    double *data1,
+    const double *data0,
+    const double *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -806,8 +814,8 @@ rfft1d_crosscorrelate_df(
 ICS_API int
 rfft1d_crosscorrelate_ff(
     rfft1d_handle,
-    float *data0,
-    float *data1,
+    const float *data0,
+    const float *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -815,8 +823,8 @@ rfft1d_crosscorrelate_ff(
 ICS_API int
 rfft1d_crosscorrelate_fd(
     rfft1d_handle,
-    float *data0,
-    float *data1,
+    const float *data0,
+    const float *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -824,8 +832,8 @@ rfft1d_crosscorrelate_fd(
 ICS_API int
 rfft1d_crosscorrelate_if(
     rfft1d_handle,
-    int *data0,
-    int *data1,
+    const int *data0,
+    const int *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -833,8 +841,8 @@ rfft1d_crosscorrelate_if(
 ICS_API int
 rfft1d_crosscorrelate_id(
     rfft1d_handle,
-    int *data0,
-    int *data1,
+    const int *data0,
+    const int *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -842,8 +850,8 @@ rfft1d_crosscorrelate_id(
 ICS_API int
 rfft1d_crosscorrelate_hf(
     rfft1d_handle,
-    int16_t *data0,
-    int16_t *data1,
+    const int16_t *data0,
+    const int16_t *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -851,8 +859,8 @@ rfft1d_crosscorrelate_hf(
 ICS_API int
 rfft1d_crosscorrelate_hd(
     rfft1d_handle,
-    int16_t *data0,
-    int16_t *data1,
+    const int16_t *data0,
+    const int16_t *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -860,8 +868,8 @@ rfft1d_crosscorrelate_hd(
 ICS_API int
 rfft1d_crosscorrelate_Hf(
     rfft1d_handle,
-    uint16_t *data0,
-    uint16_t *data1,
+    const uint16_t *data0,
+    const uint16_t *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -869,8 +877,8 @@ rfft1d_crosscorrelate_Hf(
 ICS_API int
 rfft1d_crosscorrelate_Hd(
     rfft1d_handle,
-    uint16_t *data0,
-    uint16_t *data1,
+    const uint16_t *data0,
+    const uint16_t *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -886,49 +894,49 @@ rfft2d_mode(rfft2d_handle, int mode);
 
 ICS_API int
 rfft2d_autocorrelate_dd(
-    rfft2d_handle, double *data, double *out, ssize_t *strides);
+    rfft2d_handle, const double *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_df(
-    rfft2d_handle, double *data, float *out, ssize_t *strides);
+    rfft2d_handle, const double *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_ff(
-    rfft2d_handle, float *data, float *out, ssize_t *strides);
+    rfft2d_handle, const float *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_fd(
-    rfft2d_handle, float *data, double *out, ssize_t *strides);
+    rfft2d_handle, const float *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_if(
-    rfft2d_handle, int *data, float *out, ssize_t *strides);
+    rfft2d_handle, const int *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_id(
-    rfft2d_handle, int *data, double *out, ssize_t *strides);
+    rfft2d_handle, const int *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_hf(
-    rfft2d_handle, int16_t *data, float *out, ssize_t *strides);
+    rfft2d_handle, const int16_t *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_hd(
-    rfft2d_handle, int16_t *data, double *out, ssize_t *strides);
+    rfft2d_handle, const int16_t *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_Hf(
-    rfft2d_handle, uint16_t *data, float *out, ssize_t *strides);
+    rfft2d_handle, const uint16_t *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_autocorrelate_Hd(
-    rfft2d_handle, uint16_t *data, double *out, ssize_t *strides);
+    rfft2d_handle, const uint16_t *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft2d_crosscorrelate_dd(
     rfft2d_handle,
-    double *data0,
-    double *data1,
+    const double *data0,
+    const double *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -936,8 +944,8 @@ rfft2d_crosscorrelate_dd(
 ICS_API int
 rfft2d_crosscorrelate_df(
     rfft2d_handle,
-    double *data0,
-    double *data1,
+    const double *data0,
+    const double *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -945,8 +953,8 @@ rfft2d_crosscorrelate_df(
 ICS_API int
 rfft2d_crosscorrelate_ff(
     rfft2d_handle,
-    float *data0,
-    float *data1,
+    const float *data0,
+    const float *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -954,8 +962,8 @@ rfft2d_crosscorrelate_ff(
 ICS_API int
 rfft2d_crosscorrelate_fd(
     rfft2d_handle,
-    float *data0,
-    float *data1,
+    const float *data0,
+    const float *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -963,8 +971,8 @@ rfft2d_crosscorrelate_fd(
 ICS_API int
 rfft2d_crosscorrelate_if(
     rfft2d_handle,
-    int *data0,
-    int *data1,
+    const int *data0,
+    const int *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -972,8 +980,8 @@ rfft2d_crosscorrelate_if(
 ICS_API int
 rfft2d_crosscorrelate_id(
     rfft2d_handle,
-    int *data0,
-    int *data1,
+    const int *data0,
+    const int *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -981,8 +989,8 @@ rfft2d_crosscorrelate_id(
 ICS_API int
 rfft2d_crosscorrelate_hf(
     rfft2d_handle,
-    int16_t *data0,
-    int16_t *data1,
+    const int16_t *data0,
+    const int16_t *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -990,8 +998,8 @@ rfft2d_crosscorrelate_hf(
 ICS_API int
 rfft2d_crosscorrelate_hd(
     rfft2d_handle,
-    int16_t *data0,
-    int16_t *data1,
+    const int16_t *data0,
+    const int16_t *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -999,8 +1007,8 @@ rfft2d_crosscorrelate_hd(
 ICS_API int
 rfft2d_crosscorrelate_Hf(
     rfft2d_handle,
-    uint16_t *data0,
-    uint16_t *data1,
+    const uint16_t *data0,
+    const uint16_t *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1008,11 +1016,37 @@ rfft2d_crosscorrelate_Hf(
 ICS_API int
 rfft2d_crosscorrelate_Hd(
     rfft2d_handle,
-    uint16_t *data0,
-    uint16_t *data1,
+    const uint16_t *data0,
+    const uint16_t *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
+
+ICS_API int
+rfft2d_lstics_f(
+    rfft2d_handle,
+    const double *data,
+    const double *channel,
+    ssize_t *strides,
+    float *out,
+    ssize_t *outstrides,
+    ssize_t *line,
+    ssize_t *bins,
+    ssize_t nbins,
+    double filter);
+
+ICS_API int
+rfft2d_lstics_d(
+    rfft2d_handle,
+    const double *data,
+    const double *channel,
+    ssize_t *strides,
+    double *out,
+    ssize_t *outstrides,
+    ssize_t *line,
+    ssize_t *bins,
+    ssize_t nbins,
+    double filter);
 
 /* rfft3d class */
 ICS_API rfft3d_handle
@@ -1025,49 +1059,49 @@ rfft3d_mode(rfft3d_handle, int mode);
 
 ICS_API int
 rfft3d_autocorrelate_dd(
-    rfft3d_handle, double *data, double *out, ssize_t *strides);
+    rfft3d_handle, const double *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_df(
-    rfft3d_handle, double *data, float *out, ssize_t *strides);
+    rfft3d_handle, const double *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_ff(
-    rfft3d_handle, float *data, float *out, ssize_t *strides);
+    rfft3d_handle, const float *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_fd(
-    rfft3d_handle, float *data, double *out, ssize_t *strides);
+    rfft3d_handle, const float *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_if(
-    rfft3d_handle, int *data, float *out, ssize_t *strides);
+    rfft3d_handle, const int *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_id(
-    rfft3d_handle, int *data, double *out, ssize_t *strides);
+    rfft3d_handle, const int *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_hf(
-    rfft3d_handle, int16_t *data, float *out, ssize_t *strides);
+    rfft3d_handle, const int16_t *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_hd(
-    rfft3d_handle, int16_t *data, double *out, ssize_t *strides);
+    rfft3d_handle, const int16_t *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_Hf(
-    rfft3d_handle, uint16_t *data, float *out, ssize_t *strides);
+    rfft3d_handle, const uint16_t *data, float *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_autocorrelate_Hd(
-    rfft3d_handle, uint16_t *data, double *out, ssize_t *strides);
+    rfft3d_handle, const uint16_t *data, double *out, ssize_t *strides);
 
 ICS_API int
 rfft3d_crosscorrelate_dd(
     rfft3d_handle,
-    double *data0,
-    double *data1,
+    const double *data0,
+    const double *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1075,8 +1109,8 @@ rfft3d_crosscorrelate_dd(
 ICS_API int
 rfft3d_crosscorrelate_df(
     rfft3d_handle,
-    double *data0,
-    double *data1,
+    const double *data0,
+    const double *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1084,8 +1118,8 @@ rfft3d_crosscorrelate_df(
 ICS_API int
 rfft3d_crosscorrelate_ff(
     rfft3d_handle,
-    float *data0,
-    float *data1,
+    const float *data0,
+    const float *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1093,8 +1127,8 @@ rfft3d_crosscorrelate_ff(
 ICS_API int
 rfft3d_crosscorrelate_fd(
     rfft3d_handle,
-    float *data0,
-    float *data1,
+    const float *data0,
+    const float *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1102,8 +1136,8 @@ rfft3d_crosscorrelate_fd(
 ICS_API int
 rfft3d_crosscorrelate_if(
     rfft3d_handle,
-    int *data0,
-    int *data1,
+    const int *data0,
+    const int *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1111,8 +1145,8 @@ rfft3d_crosscorrelate_if(
 ICS_API int
 rfft3d_crosscorrelate_id(
     rfft3d_handle,
-    int *data0,
-    int *data1,
+    const int *data0,
+    const int *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1120,8 +1154,8 @@ rfft3d_crosscorrelate_id(
 ICS_API int
 rfft3d_crosscorrelate_hf(
     rfft3d_handle,
-    int16_t *data0,
-    int16_t *data1,
+    const int16_t *data0,
+    const int16_t *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1129,8 +1163,8 @@ rfft3d_crosscorrelate_hf(
 ICS_API int
 rfft3d_crosscorrelate_hd(
     rfft3d_handle,
-    int16_t *data0,
-    int16_t *data1,
+    const int16_t *data0,
+    const int16_t *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1138,8 +1172,8 @@ rfft3d_crosscorrelate_hd(
 ICS_API int
 rfft3d_crosscorrelate_Hf(
     rfft3d_handle,
-    uint16_t *data0,
-    uint16_t *data1,
+    const uint16_t *data0,
+    const uint16_t *data1,
     float *out,
     ssize_t *strides0,
     ssize_t *strides1);
@@ -1147,16 +1181,40 @@ rfft3d_crosscorrelate_Hf(
 ICS_API int
 rfft3d_crosscorrelate_Hd(
     rfft3d_handle,
-    uint16_t *data0,
-    uint16_t *data1,
+    const uint16_t *data0,
+    const uint16_t *data1,
     double *out,
     ssize_t *strides0,
     ssize_t *strides1);
 
+ICS_API int
+rfft3d_imsd_f(
+    rfft3d_handle,
+    const double *data,
+    const double *channel,
+    ssize_t *strides,
+    float *out,
+    ssize_t *outstrides,
+    ssize_t *bins,
+    ssize_t nbins,
+    double filter);
+
+ICS_API int
+rfft3d_imsd_d(
+    rfft3d_handle,
+    const double *data,
+    const double *channel,
+    ssize_t *strides,
+    double *out,
+    ssize_t *outstrides,
+    ssize_t *bins,
+    ssize_t nbins,
+    double filter);
+
 /* yxt class */
 
 ICS_API yxt_handle
-yxt_new(ssize_t *shape);
+yxt_new(const ssize_t *shape);
 
 ICS_API void yxt_del(yxt_handle);
 
@@ -1166,7 +1224,7 @@ yxt_get_buffer(yxt_handle handle, ssize_t *shape, ssize_t *strides);
 ICS_API int
 yxt_apcf_df(
     yxt_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1179,7 +1237,7 @@ yxt_apcf_df(
 ICS_API int
 yxt_apcf_ff(
     yxt_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1192,7 +1250,7 @@ yxt_apcf_ff(
 ICS_API int
 yxt_apcf_if(
     yxt_handle handle,
-    int32_t *data,
+    const int32_t *data,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1205,7 +1263,7 @@ yxt_apcf_if(
 ICS_API int
 yxt_apcf_hf(
     yxt_handle handle,
-    int16_t *data,
+    const int16_t *data,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1218,7 +1276,7 @@ yxt_apcf_hf(
 ICS_API int
 yxt_apcf_Hf(
     yxt_handle handle,
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1231,7 +1289,7 @@ yxt_apcf_Hf(
 ICS_API int
 yxt_apcf_dd(
     yxt_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1244,7 +1302,7 @@ yxt_apcf_dd(
 ICS_API int
 yxt_apcf_fd(
     yxt_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1257,7 +1315,7 @@ yxt_apcf_fd(
 ICS_API int
 yxt_apcf_id(
     yxt_handle handle,
-    int32_t *data,
+    const int32_t *data,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1270,7 +1328,7 @@ yxt_apcf_id(
 ICS_API int
 yxt_apcf_hd(
     yxt_handle handle,
-    int16_t *data,
+    const int16_t *data,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1283,7 +1341,7 @@ yxt_apcf_hd(
 ICS_API int
 yxt_apcf_Hd(
     yxt_handle handle,
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1296,8 +1354,8 @@ yxt_apcf_Hd(
 ICS_API int
 yxt_ipcf_df(
     yxt_handle handle,
-    double *data,
-    double *channel,
+    const double *data,
+    const double *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1312,8 +1370,8 @@ yxt_ipcf_df(
 ICS_API int
 yxt_ipcf_ff(
     yxt_handle handle,
-    float *data,
-    float *channel,
+    const float *data,
+    const float *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1328,8 +1386,8 @@ yxt_ipcf_ff(
 ICS_API int
 yxt_ipcf_if(
     yxt_handle handle,
-    int32_t *data,
-    int32_t *channel,
+    const int32_t *data,
+    const int32_t *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1344,8 +1402,8 @@ yxt_ipcf_if(
 ICS_API int
 yxt_ipcf_hf(
     yxt_handle handle,
-    int16_t *data,
-    int16_t *channel,
+    const int16_t *data,
+    const int16_t *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1360,8 +1418,8 @@ yxt_ipcf_hf(
 ICS_API int
 yxt_ipcf_Hf(
     yxt_handle handle,
-    uint16_t *data,
-    uint16_t *channel,
+    const uint16_t *data,
+    const uint16_t *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1376,8 +1434,8 @@ yxt_ipcf_Hf(
 ICS_API int
 yxt_ipcf_dd(
     yxt_handle handle,
-    double *data,
-    double *channel,
+    const double *data,
+    const double *channel,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1392,8 +1450,8 @@ yxt_ipcf_dd(
 ICS_API int
 yxt_ipcf_fd(
     yxt_handle handle,
-    float *data,
-    float *channel,
+    const float *data,
+    const float *channel,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1408,8 +1466,8 @@ yxt_ipcf_fd(
 ICS_API int
 yxt_ipcf_id(
     yxt_handle handle,
-    int32_t *data,
-    int32_t *channel,
+    const int32_t *data,
+    const int32_t *channel,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1424,8 +1482,8 @@ yxt_ipcf_id(
 ICS_API int
 yxt_ipcf_hd(
     yxt_handle handle,
-    int16_t *data,
-    int16_t *channel,
+    const int16_t *data,
+    const int16_t *channel,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1440,8 +1498,8 @@ yxt_ipcf_hd(
 ICS_API int
 yxt_ipcf_Hd(
     yxt_handle handle,
-    uint16_t *data,
-    uint16_t *channel,
+    const uint16_t *data,
+    const uint16_t *channel,
     ssize_t *strides,
     double *out,
     ssize_t *outstrides,
@@ -1456,11 +1514,11 @@ yxt_ipcf_Hd(
 ICS_API int
 yxt_imsd_df(
     yxt_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
-    double *data1,
+    const double *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1474,11 +1532,11 @@ yxt_imsd_df(
 ICS_API int
 yxt_imsd_ff(
     yxt_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
-    float *data1,
+    const float *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1492,11 +1550,11 @@ yxt_imsd_ff(
 ICS_API int
 yxt_imsd_if(
     yxt_handle handle,
-    int32_t *data,
+    const int32_t *data,
     ssize_t *strides,
-    int32_t *data1,
+    const int32_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1510,11 +1568,11 @@ yxt_imsd_if(
 ICS_API int
 yxt_imsd_hf(
     yxt_handle handle,
-    int16_t *data,
+    const int16_t *data,
     ssize_t *strides,
-    int16_t *data1,
+    const int16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1528,11 +1586,11 @@ yxt_imsd_hf(
 ICS_API int
 yxt_imsd_Hf(
     yxt_handle handle,
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *strides,
-    uint16_t *data1,
+    const uint16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1546,11 +1604,11 @@ yxt_imsd_Hf(
 ICS_API int
 yxt_imsd_dd(
     yxt_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
-    double *data1,
+    const double *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1564,11 +1622,11 @@ yxt_imsd_dd(
 ICS_API int
 yxt_imsd_fd(
     yxt_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
-    float *data1,
+    const float *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1582,11 +1640,11 @@ yxt_imsd_fd(
 ICS_API int
 yxt_imsd_id(
     yxt_handle handle,
-    int32_t *data,
+    const int32_t *data,
     ssize_t *strides,
-    int32_t *data1,
+    const int32_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1600,11 +1658,11 @@ yxt_imsd_id(
 ICS_API int
 yxt_imsd_hd(
     yxt_handle handle,
-    int16_t *data,
+    const int16_t *data,
     ssize_t *strides,
-    int16_t *data1,
+    const int16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1618,11 +1676,11 @@ yxt_imsd_hd(
 ICS_API int
 yxt_imsd_Hd(
     yxt_handle handle,
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *strides,
-    uint16_t *data1,
+    const uint16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1636,11 +1694,11 @@ yxt_imsd_Hd(
 ICS_API int
 yxt_lstics_df(
     yxt_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
-    double *data1,
+    const double *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1656,11 +1714,11 @@ yxt_lstics_df(
 ICS_API int
 yxt_lstics_ff(
     yxt_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
-    float *data1,
+    const float *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1676,11 +1734,11 @@ yxt_lstics_ff(
 ICS_API int
 yxt_lstics_if(
     yxt_handle handle,
-    int32_t *data,
+    const int32_t *data,
     ssize_t *strides,
-    int32_t *data1,
+    const int32_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1696,11 +1754,11 @@ yxt_lstics_if(
 ICS_API int
 yxt_lstics_hf(
     yxt_handle handle,
-    int16_t *data,
+    const int16_t *data,
     ssize_t *strides,
-    int16_t *data1,
+    const int16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1716,11 +1774,11 @@ yxt_lstics_hf(
 ICS_API int
 yxt_lstics_Hf(
     yxt_handle handle,
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *strides,
-    uint16_t *data1,
+    const uint16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     float *out,
@@ -1736,11 +1794,11 @@ yxt_lstics_Hf(
 ICS_API int
 yxt_lstics_dd(
     yxt_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
-    double *data1,
+    const double *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1756,11 +1814,11 @@ yxt_lstics_dd(
 ICS_API int
 yxt_lstics_fd(
     yxt_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
-    float *data1,
+    const float *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1776,11 +1834,11 @@ yxt_lstics_fd(
 ICS_API int
 yxt_lstics_id(
     yxt_handle handle,
-    int32_t *data,
+    const int32_t *data,
     ssize_t *strides,
-    int32_t *data1,
+    const int32_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1796,11 +1854,11 @@ yxt_lstics_id(
 ICS_API int
 yxt_lstics_hd(
     yxt_handle handle,
-    int16_t *data,
+    const int16_t *data,
     ssize_t *strides,
-    int16_t *data1,
+    const int16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1816,11 +1874,11 @@ yxt_lstics_hd(
 ICS_API int
 yxt_lstics_Hd(
     yxt_handle handle,
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *strides,
-    uint16_t *data1,
+    const uint16_t *data1,
     ssize_t *strides1,
-    int32_t *mask,
+    const int32_t *mask,
     ssize_t *maskstrides,
     int32_t maskmode,
     double *out,
@@ -1909,11 +1967,17 @@ logbins(const ssize_t size, const ssize_t nbins, ssize_t *bins);
 
 ICS_API int
 bins2times_f(
-    ssize_t *bins, const ssize_t nbins, const float frametime, float *times);
+    const ssize_t *bins,
+    const ssize_t nbins,
+    const float frametime,
+    float *times);
 
 ICS_API int
 bins2times_d(
-    ssize_t *bins, const ssize_t nbins, const double frametime, double *times);
+    const ssize_t *bins,
+    const ssize_t nbins,
+    const double frametime,
+    double *times);
 
 ICS_API float
 points2distances_f(
@@ -1952,8 +2016,8 @@ minmax_n(ssize_t npoints, ssize_t ndim, ssize_t* points, ssize_t* out);
 ICS_API int
 yxt_crosscorrelate_hf(
     yxt_handle handle,
-    int16_t *data,
-    int16_t *channel,
+    const int16_t *data,
+    const int16_t *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1975,7 +2039,7 @@ ICS_API void nlsp_del(nlsp_handle);
 ICS_API int
 nlsp_solve_f(
     nlsp_handle handle,
-    float *data,
+    const float *data,
     ssize_t *strides,
     void *extra,
     double *guess,
@@ -1985,7 +2049,7 @@ nlsp_solve_f(
 ICS_API int
 nlsp_solve_d(
     nlsp_handle handle,
-    double *data,
+    const double *data,
     ssize_t *strides,
     void *extra,
     double *guess,
@@ -2034,7 +2098,7 @@ ipcf_nlsp_1dpcf_f(
 
 ICS_API int
 yxt_dft_ff(
-    float *data,
+    const float *data,
     ssize_t *shape,
     ssize_t *strides,
     float *out,
@@ -2044,7 +2108,7 @@ yxt_dft_ff(
 
 ICS_API int
 yxt_dft_if(
-    int *data,
+    const int *data,
     ssize_t *shape,
     ssize_t *strides,
     float *out,
@@ -2054,7 +2118,7 @@ yxt_dft_if(
 
 ICS_API int
 yxt_dft_hf(
-    int16_t *data,
+    const int16_t *data,
     ssize_t *shape,
     ssize_t *strides,
     float *out,
@@ -2064,7 +2128,7 @@ yxt_dft_hf(
 
 ICS_API int
 yxt_dft_Hf(
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *shape,
     ssize_t *strides,
     float *out,
@@ -2074,7 +2138,7 @@ yxt_dft_Hf(
 
 ICS_API int
 yxt_dft_dd(
-    double *data,
+    const double *data,
     ssize_t *shape,
     ssize_t *strides,
     double *out,
@@ -2084,7 +2148,7 @@ yxt_dft_dd(
 
 ICS_API int
 yxt_dft_id(
-    int *data,
+    const int *data,
     ssize_t *shape,
     ssize_t *strides,
     double *out,
@@ -2094,7 +2158,7 @@ yxt_dft_id(
 
 ICS_API int
 yxt_dft_hd(
-    int16_t *data,
+    const int16_t *data,
     ssize_t *shape,
     ssize_t *strides,
     double *out,
@@ -2104,7 +2168,7 @@ yxt_dft_hd(
 
 ICS_API int
 yxt_dft_Hd(
-    uint16_t *data,
+    const uint16_t *data,
     ssize_t *shape,
     ssize_t *strides,
     double *out,
@@ -2165,8 +2229,8 @@ zyx_deconv_Hf(
 ICS_API int
 psf(int type,
     double *data,
-    ssize_t *shape,
-    double *uvdim,
+    const ssize_t *shape,
+    const double *uvdim,
     double M,
     double sinalpha,
     double beta,
@@ -2179,18 +2243,18 @@ psf_obsvol(
     ssize_t dimr,
     ssize_t dimd,
     double *obsvol,
-    double *ex_psf,
-    double *em_psf,
-    double *detector);
+    const double *ex_psf,
+    const double *em_psf,
+    const double *detector);
 
 ICS_API int
 psf_pinhole_kernel(int corners, double *out, ssize_t dim, double radius);
 
 ICS_API int
-psf_zr2zxy(double *data, double *out, ssize_t dimz, ssize_t dimr);
+psf_zr2zxy(const double *data, double *out, ssize_t dimz, ssize_t dimr);
 
 ICS_API int
-psf_gaussian2d(double *out, ssize_t *shape, double *sigma);
+psf_gaussian2d(double *out, const ssize_t *shape, const double *sigma);
 
 ICS_API int
 psf_gaussian_sigma(
