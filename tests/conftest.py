@@ -12,12 +12,13 @@ if os.environ.get('VSCODE_CWD'):
 
 def pytest_report_header(config):
     try:
-        from icsdll import __version__
         from numpy import __version__ as numpy
 
-        return f'versions: icsdll-{__version__},  numpy-{numpy}'
+        from icsdll import __version__
     except Exception:
         pass
+    else:
+        return f'versions: icsdll-{__version__}, numpy-{numpy}'
 
 
 collect_ignore = ['_tmp', 'data']
