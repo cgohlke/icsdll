@@ -2,7 +2,7 @@
 
 Implementation of functions for the ICS library.
 
-Copyright (c) 2016-2025, Christoph Gohlke
+Copyright (c) 2016-2026, Christoph Gohlke
 This source code is distributed under the BSD 3-Clause license.
 
 Refer to the header file 'ics.h' for documentation and license.
@@ -10,15 +10,15 @@ Refer to the header file 'ics.h' for documentation and license.
 */
 
 #include <omp.h>
-#include <stdlib.h>
-#include <math.h>
+#include <cstdlib>
+#include <cmath>
 #include <algorithm>
 #include <limits>
 
 #include "ics.h"
 #include "ics.hpp"
 
-extern "C" ICS_API char *ICS_VERSION = ICS_VERSION_STR;
+extern "C" ICS_API const char *ICS_VERSION = ICS_VERSION_STR;
 
 /** Helper functions **/
 
@@ -53,6 +53,9 @@ circle_add(ssize_t &npoints, ssize_t *points, const ssize_t x, const ssize_t y)
 inline double
 pseudoangle(const ssize_t x, const ssize_t y)
 {
+    if (x == 0 && y == 0) {
+        return 0.0;
+    }
     const double p = 1.0 + (double)x / (double)(abs(x) + abs(y));
     return (y < 0) ? p : -p;
 }
@@ -67,13 +70,8 @@ circle_sort(const ssize_t npoints, ssize_t *points)
         for (ssize_t i = 0; i < 2 * (npoints - 1); i += 2) {
             if (pseudoangle(points[i], points[i + 1]) >
                 pseudoangle(points[i + 2], points[i + 3])) {
-                ssize_t t;
-                t = points[i];
-                points[i] = points[i + 2];
-                points[i + 2] = t;
-                t = points[i + 1];
-                points[i + 1] = points[i + 3];
-                points[i + 3] = t;
+                std::swap(points[i], points[i + 2]);
+                std::swap(points[i + 1], points[i + 3]);
                 exchanged = true;
             }
         }
@@ -123,10 +121,11 @@ circle(const ssize_t radius, ssize_t *points, ssize_t npoints)
             points[2 * i] = 0;
             points[2 * i + 1] = 0;
         }
+        return npoints;
     }
 
     if (npoints > 0) {
-        const double da = 8.0 * atan(1.) / (double)(npoints);
+        const double da = 2.0 * M_PI / (double)(npoints);
         for (ssize_t i = 0; i < npoints; i++) {
             const double a = (double)i * da;
             points[2 * i] = (ssize_t)nearbyint(cos(a) * (double)radius);
@@ -289,7 +288,7 @@ For example, `logbins(32, 32)` returns `20` and sets the bins array to
 ssize_t
 logbins(const ssize_t size, const ssize_t nbins, ssize_t *bins)
 {
-    if ((size <= 2) || (nbins <= 2)) {
+    if ((size <= 2) || (nbins <= 2) || (bins == NULL)) {
         return ICS_VALUE_ERROR;
     }
     const double dx = (log(double(size)) / log(2.0)) / double(nbins - 1);
@@ -334,7 +333,7 @@ validate_bins(const ssize_t *bins, const ssize_t nbins, const ssize_t size)
 /* Calculate times from bins. */
 template <typename T>
 void
-bins2times(ssize_t *bins, const ssize_t nbins, T frametime, T *times)
+bins2times(const ssize_t *bins, const ssize_t nbins, T frametime, T *times)
 {
     if ((times == NULL) || (bins == NULL) || (nbins < 2)) {
         throw ICS_VALUE_ERROR;
@@ -347,7 +346,8 @@ bins2times(ssize_t *bins, const ssize_t nbins, T frametime, T *times)
 }
 
 int
-bins2times_f(ssize_t *bins, const ssize_t nbins, float frametime, float *times)
+bins2times_f(
+    const ssize_t *bins, const ssize_t nbins, float frametime, float *times)
 {
     try {
         bins2times(bins, nbins, frametime, times);
@@ -363,7 +363,7 @@ bins2times_f(ssize_t *bins, const ssize_t nbins, float frametime, float *times)
 
 int
 bins2times_d(
-    ssize_t *bins, const ssize_t nbins, double frametime, double *times)
+    const ssize_t *bins, const ssize_t nbins, double frametime, double *times)
 {
     try {
         bins2times(bins, nbins, frametime, times);
@@ -384,8 +384,8 @@ void
 minmax(const ssize_t npoints, const ssize_t ndim, const T *points, T *out)
 {
     for (ssize_t i = 0; i < ndim; i++) {
-        out[2 * i] = T.max();
-        out[2 * i + 1] = T.min();
+        out[2 * i] = std::numeric_limits<T>::max();
+        out[2 * i + 1] = std::numeric_limits<T>::lowest();
     }
     for (ssize_t j = 0; j < npoints; j++) {
         for (ssize_t i = 0; i < ndim; i++) {
@@ -476,7 +476,7 @@ average(
     const int axis,
     const int nthreads)
 {
-    throw ICS_NOTIMPLEMENTD_ERROR;
+    throw ICS_NOTIMPLEMENTED_ERROR;
 
     if ((data == NULL) || (out == NULL) || (shape_ == NULL) ||
         (strides_ == NULL) || (outstrides == NULL)) {
