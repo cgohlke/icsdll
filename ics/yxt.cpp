@@ -2,7 +2,7 @@
 
 Implementation of the yxt class for the ICS library.
 
-Copyright (c) 2016-2025, Christoph Gohlke
+Copyright (c) 2016-2026, Christoph Gohlke
 This source code is distributed under the BSD 3-Clause license.
 
 Refer to the header file 'ics.h' for documentation and license.
@@ -10,10 +10,9 @@ Refer to the header file 'ics.h' for documentation and license.
 */
 
 #include <omp.h>
-#include <stdlib.h>
-#include <math.h>
-#include <algorithm>
+#include <cstdlib>
 #include <cmath>
+#include <algorithm>
 #include <limits>
 
 #include "ics.h"
@@ -106,7 +105,7 @@ Parameters
 
 data : Ti*
     Pointer to input 3D array.
-    If NULL, the internal buffer is re-used.
+    If NULL, the internal buffer is reused.
     Average along time axis should not be zero, i.e. do not subtract the mean.
 channel : Ti*
     Pointer to input 3D array of second channel.
@@ -221,21 +220,25 @@ yxt::ipcf(
     status = DftiSetValue(
         dfti_handle, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
     if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
         throw status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
     if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
         throw status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PLACEMENT, DFTI_INPLACE);
     if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
         throw status;
     }
     status = DftiCommitDescriptor(dfti_handle);
     if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
         throw status;
     }
@@ -275,12 +278,8 @@ yxt::ipcf(
         for (ssize_t y = 0; y < ymax - ymin; y++) {
             for (ssize_t x = 0; x < xmax - xmin; x++) {
                 for (ssize_t p = 0; p < npoints; p++) {
-                    To *pout =
-                        (To *)(
-                            (char *)out
-                            + y * outstrides[0]
-                            + x * outstrides[1]
-                            + p * outstrides[2]);
+                    To *pout = (To *)((char *)out + y * outstrides[0] +
+                                      x * outstrides[1] + p * outstrides[2]);
                     pout[0] = 0.0;
                 }
             }
@@ -320,11 +319,8 @@ yxt::ipcf(
                         continue;
                     }
                     To *pout =
-                        (To *)(
-                            (char *)out
-                            + (y - ymin) * outstrides[0]
-                            + (x - xmin) * outstrides[1] +
-                            p * outstrides[2]);
+                        (To *)((char *)out + (y - ymin) * outstrides[0] +
+                               (x - xmin) * outstrides[1] + p * outstrides[2]);
                     if (pout[0] != 0.0) {
                         continue;  // already calculated
                     }
@@ -366,12 +362,9 @@ yxt::ipcf(
                     }
                     // reverse, average, normalize, and smooth second half of
                     // cross correlation curve
-                    pout =
-                        (To *)(
-                            (char *)out
-                            + (y2 - ymin) * outstrides[0]
-                            + (x2 - xmin) * outstrides[1]
-                            + p2 * outstrides[2]);
+                    pout = (To *)((char *)out + (y2 - ymin) * outstrides[0] +
+                                  (x2 - xmin) * outstrides[1] +
+                                  p2 * outstrides[2]);
                     anscf(
                         a,
                         pout,
@@ -388,8 +381,10 @@ yxt::ipcf(
         }
 
         // de-allocate thread local buffers
-        mkl_free(a);
-        mkl_free(b);
+        if (a != NULL)
+            mkl_free(a);
+        if (b != NULL)
+            mkl_free(b);
     }
 
     DftiFreeDescriptor(&dfti_handle);
@@ -405,7 +400,7 @@ Parameters
 
 data : Ti*
     Pointer to input 3D array.
-    If NULL, the internal buffer is re-used.
+    If NULL, the internal buffer is reused.
     Averages along time axis should not be zero, i.e. do not subtract the mean.
 strides : ssize_t*
     Pointer to 3 integers defining the strides of the data array in y, x, and
@@ -468,7 +463,7 @@ yxt::imsd(
     To *out,
     const ssize_t *outstrides,
     const ssize_t *block,
-    ssize_t *bins,
+    const ssize_t *bins,
     const ssize_t nbins,
     const double filter,
     const int nthreads)
@@ -485,6 +480,7 @@ yxt::imsd(
     }
 
     ssize_t *bins_ = NULL;
+    const ssize_t *bins_use = bins;
     if (bins == NULL) {
         // linear binning
         if ((nbins < 1) || (nbins > tsize_ / 2)) {
@@ -494,9 +490,9 @@ yxt::imsd(
         if (bins_ == NULL) {
             throw ICS_MEMORY_ERROR;
         }
-        bins = bins_;
+        bins_use = bins_;
         for (ssize_t i = 0; i < nbins; i++) {
-            bins[i] = i + 1;
+            bins_[i] = i + 1;
         }
     }
     else {
@@ -509,6 +505,8 @@ yxt::imsd(
     if ((usechannel) && (b_ == NULL)) {
         b_ = (double *)mkl_malloc(size_ * sizeof(double), MKL_ALIGN);
         if (b_ == NULL) {
+            if (bins_ != NULL)
+                free(bins_);
             throw ICS_MEMORY_ERROR;
         }
     }
@@ -585,17 +583,15 @@ yxt::imsd(
                         usechannel ? b_ + y * strides_[0] + x * strides_[1]
                                    : NULL;
                     To *pout =
-                        (To *)(
-                            (char *)out
-                            + (y / block[2]) * outstrides[0]
-                            + (x / block[3]) * outstrides[1]);
+                        (To *)((char *)out + (y / block[2]) * outstrides[0] +
+                               (x / block[3]) * outstrides[1]);
                     worker->imsd(
                         a,
                         b,
                         strides_,
                         pout,
                         outstrides + 2,
-                        bins,
+                        bins_use,
                         nbins,
                         filter);
                 }
@@ -606,10 +602,9 @@ yxt::imsd(
                     for (ssize_t i = 0; i < block[0]; i++) {
                         for (ssize_t j = 0; j < block[1]; j++) {
                             for (ssize_t k = 0; k < nbins; k++) {
-                                *(To *)(pout
-                                        + i * outstrides[2]
-                                        + j * outstrides[3]
-                                        + k * outstrides[4]) = (To)0.0;
+                                *(To *)(pout + i * outstrides[2] +
+                                        j * outstrides[3] +
+                                        k * outstrides[4]) = (To)0.0;
                             }
                         }
                     }
@@ -634,7 +629,7 @@ Parameters
 
 data : Ti*
     Pointer to input 3D array.
-    If NULL, the internal buffer is re-used.
+    If NULL, the internal buffer is reused.
     Averages along time axis should not be zero, i.e. do not subtract the mean.
 strides : ssize_t*
     Pointer to 3 integers defining the strides of the data array in y, x, and t
@@ -708,7 +703,7 @@ yxt::lstics(
     const ssize_t *lines,
     const ssize_t *linesshape,
     const ssize_t *blocks,
-    ssize_t *bins,
+    const ssize_t *bins,
     const ssize_t nbins,
     const double filter,
     const int nthreads)
@@ -758,6 +753,7 @@ yxt::lstics(
     delete[] mm;
 
     ssize_t *bins_ = NULL;
+    const ssize_t *bins_use = bins;
     if (bins == NULL) {
         // linear binning
         if ((nbins < 1) || (nbins > tsize_ / 2)) {
@@ -769,9 +765,9 @@ yxt::lstics(
             delete[] block;
             throw ICS_MEMORY_ERROR;
         }
-        bins = bins_;
+        bins_use = bins_;
         for (ssize_t i = 0; i < nbins; i++) {
-            bins[i] = i + 1;
+            bins_[i] = i + 1;
         }
     }
     else {
@@ -786,6 +782,8 @@ yxt::lstics(
     if ((usechannel) && (b_ == NULL)) {
         b_ = (double *)mkl_malloc(size_ * sizeof(double), MKL_ALIGN);
         if (b_ == NULL) {
+            if (bins_ != NULL)
+                free(bins_);
             delete[] block;
             throw ICS_MEMORY_ERROR;
         }
@@ -861,15 +859,13 @@ yxt::lstics(
                                            (x + block[1] / 2) * strides_[1];
                     const double *a = a_ + offset;
                     const double *b = usechannel ? b_ + offset : NULL;
-                    ssize_t *pline = (ssize_t *)lines;
+                    const ssize_t *pline = lines;
                     // loop over lines
                     for (ssize_t i = 0; i < nlines; i++) {
-                        To *pout =
-                            (To *)(
-                                (char *)out
-                                + (y / block[2]) * outstrides[0]
-                                + (x / block[3]) * outstrides[1]
-                                + i * outstrides[2]);
+                        To *pout = (To *)((char *)out +
+                                          (y / block[2]) * outstrides[0] +
+                                          (x / block[3]) * outstrides[1] +
+                                          i * outstrides[2]);
                         worker->lstics(
                             a,
                             b,
@@ -877,7 +873,7 @@ yxt::lstics(
                             pout,
                             outstrides + 3,
                             pline,
-                            bins,
+                            bins_use,
                             nbins,
                             filter);
                         pline += linelength + linelength;
@@ -890,10 +886,9 @@ yxt::lstics(
                     for (ssize_t i = 0; i < nlines; i++) {
                         for (ssize_t j = 0; j < linelength; j++) {
                             for (ssize_t k = 0; k < nbins; k++) {
-                                *(To *)(pout
-                                        + i * outstrides[2]
-                                        + j * outstrides[3]
-                                        + k * outstrides[4]) = (To)0.0;
+                                *(To *)(pout + i * outstrides[2] +
+                                        j * outstrides[3] +
+                                        k * outstrides[4]) = (To)0.0;
                             }
                         }
                     }
@@ -919,13 +914,13 @@ Parameters
 
 data : Ti*
     Pointer to input 2D array.
-    If NULL, the internal buffer is re-used.
+    If NULL, the internal buffer is reused.
     Averages along time axis should not be zero, i.e. do not subtract the mean.
 strides : ssize_t*
     Pointer to 2 integers defining the strides of the data array in Airy
     detectors and t dimensions.
     Strides are the number of bytes required in each dimension to advance from
-    one item yo the next within the dimension.
+    one item to the next within the dimension.
 out : To*
     Pointer to 3D output array of correlation functions.
     The order of the axes is: airy detectors, airy detectors (-1 if autocorr
@@ -982,17 +977,25 @@ yxt::apcf(
         throw status;
     status = DftiSetValue(
         dfti_handle, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
     status = DftiSetValue(dfti_handle, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
     status = DftiSetValue(dfti_handle, DFTI_PLACEMENT, DFTI_INPLACE);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
     status = DftiCommitDescriptor(dfti_handle);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
 
     // disable MKL multi-threading to prevent oversubscription
     const int mkl_threads = mkl_get_max_threads();
@@ -1017,7 +1020,6 @@ yxt::apcf(
                     pdata += strides[1];
                 }
                 DftiComputeForward(dfti_handle, pbuff);
-                pbuff += strides_[1];
             }
         }
 
@@ -1034,11 +1036,10 @@ yxt::apcf(
             triangular_number_coordinates(xsize_, i, &i0, &i1, autocorr);
             // printf("%ti, %ti, %ti\n", i, i0, i1);
 
-            To *pout = (To *)(
-                (char *)out + i0 * outstrides[0] + (i1 - xcorr) * outstrides[1]
-            );
-            const double *p0 = a_ + (i0 * strides_[1] * strides_[2]);
-            const double *p1 = a_ + (i1 * strides_[1] * strides_[2]);
+            To *pout = (To *)((char *)out + i0 * outstrides[0] +
+                              (i1 - xcorr) * outstrides[1]);
+            const double *p0 = a_ + (i0 * strides_[1]);
+            const double *p1 = a_ + (i1 * strides_[1]);
             const double scale = 1.0 / (p0[0] * p1[0]);
 
             // multiply detector0 DFT by complex conjugate of detector1 DFT and
@@ -1062,9 +1063,8 @@ yxt::apcf(
             if (i0 != i1) {
                 // reverse, average, normalize, and smooth second half of cross
                 // correlation curve
-                pout = (To *)(
-                    (char *)out + i1 * outstrides[0] + i0 * outstrides[1]
-                );
+                pout = (To *)((char *)out + i1 * outstrides[0] +
+                              i0 * outstrides[1]);
                 anscf(
                     a,
                     pout,
@@ -1080,7 +1080,8 @@ yxt::apcf(
         }
 
         // de-allocate thread local buffers
-        mkl_free(a);
+        if (a != NULL)
+            mkl_free(a);
     }
 
     DftiFreeDescriptor(&dfti_handle);
@@ -1125,16 +1126,17 @@ yxt_subtract_immobile(
             // thread local buffer
             int64_t *sumyx_ =
                 (int64_t *)mkl_malloc(sizeyx * sizeof(int64_t), MKL_ALIGN);
-            if (sumyx_ == NULL) {
-                // TODO
-            }
-            for (ssize_t i = 0; i < sizeyx; i++) {
-                sumyx_[i] = 0;
+            if (sumyx_ != NULL) {
+                for (ssize_t i = 0; i < sizeyx; i++) {
+                    sumyx_[i] = 0;
+                }
             }
 
             // sum intensities
 #pragma omp for
             for (ssize_t t = 0; t < sizet; t++) {
+                if (sumyx_ == NULL)
+                    continue;
                 int64_t *ps = sumyx_;
                 char *py = (char *)data + t * strides2;
                 for (ssize_t y = 0; y < sizey; y++) {
@@ -1150,9 +1152,11 @@ yxt_subtract_immobile(
             // threads
 #pragma omp critical
             {
-                for (ssize_t i = 0; i < sizeyx; i++) {
-                    sumyxt += sumyx_[i];
-                    sumyx[i] += sumyx_[i];
+                if (sumyx_ != NULL) {
+                    for (ssize_t i = 0; i < sizeyx; i++) {
+                        sumyxt += sumyx_[i];
+                        sumyx[i] += sumyx_[i];
+                    }
                 }
             }
 #pragma omp barrier
@@ -1196,7 +1200,8 @@ yxt_subtract_immobile(
                 }
             }
 
-            mkl_free(sumyx_);
+            if (sumyx_ != NULL)
+                mkl_free(sumyx_);
         }
     }
     else {
@@ -1279,7 +1284,7 @@ Parameters
 
 data : Ti*
     Pointer to input 3D array.
-    If NULL, the internal buffer is re-used.
+    If NULL, the internal buffer is reused.
 shape : ssize_t*
     Pointer to 3 integers defining the size of the data array in y, x, and t
     dimensions.
@@ -1330,9 +1335,6 @@ yxt_correct_bleaching(
     {
         // thread local buffer
         double *a = (double *)mkl_malloc(sizet * sizeof(double), MKL_ALIGN);
-        if (a == NULL) {
-            throw ICS_MEMORY_ERROR;
-        }
 
         // #pragma omp for collapse(2)
         // for (ssize_t y = 0; y < sizey; y++) {
@@ -1340,6 +1342,8 @@ yxt_correct_bleaching(
 
 #pragma omp for
         for (ssize_t yx = 0; yx < sizey * sizex; yx++) {
+            if (a == NULL)
+                continue;
             const ssize_t y = yx / sizex;
             const ssize_t x = yx % sizex;
             char *pdata = (char *)data + y * strides[0] + x * strides[1];
@@ -1361,21 +1365,22 @@ yxt_correct_bleaching(
                     ? (double)sumd / (double)sizet
                     : (double)(sumd / (int64_t)sizet);
             if (mean != NULL) {
-                *((double*)(
-                    (char *)mean + y * meanstrides[0] + x * meanstrides[1])
-                ) = meand;
+                *((double *)((char *)mean + y * meanstrides[0] +
+                             x * meanstrides[1])) = meand;
             }
             pdata = (char *)data + y * strides[0] + x * strides[1];
             for (ssize_t t = 0; t < sizet; t++) {
                 const double d = (double)(*(T *)pdata);
-                const double deficit = sqrt(fabs(meand / a[t]));
+                const double deficit =
+                    (a[t] != 0.0) ? sqrt(fabs(meand / a[t])) : 1.0;
                 add_int(
                     (T *)pdata, std::round(deficit * (d - a[t]) + meand - d));
                 pdata += stridet;
             }
         }
 
-        mkl_free(a);
+        if (a != NULL)
+            mkl_free(a);
     }
 }
 
@@ -1459,17 +1464,25 @@ yxt_dft(
         throw status;
     status = DftiSetValue(
         dfti_handle, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
     status = DftiSetValue(dfti_handle, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
     status = DftiSetValue(dfti_handle, DFTI_PLACEMENT, DFTI_INPLACE);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
     status = DftiCommitDescriptor(dfti_handle);
-    if (status)
+    if (status) {
+        DftiFreeDescriptor(&dfti_handle);
         throw status;
+    }
 
     // disable MKL multi-threading to prevent oversubscription
     const int mkl_threads = mkl_get_max_threads();
@@ -1483,6 +1496,8 @@ yxt_dft(
 
 #pragma omp for
         for (ssize_t y = 0; y < sizey; y++) {
+            if (a == NULL)
+                continue;
             for (ssize_t x = 0; x < sizex; x++) {
                 // copy data to buffer
                 char *ptr = (char *)data + y * strides[0] + x * strides[1];
@@ -1492,6 +1507,8 @@ yxt_dft(
                 }
                 DftiComputeForward(dfti_handle, a);
                 // copy requested number of values to output
+                // a[] has sizet+MKL_ALIGN_D/sizeof(double) elements;
+                // sizef <= sizet+1, so a[sizef] is within bounds
                 ptr = (char *)out + y * outstrides[0] + x * outstrides[1];
                 *(To *)ptr = (To)a[0];
                 for (ssize_t t = 2; t < sizef + 1; t++) {
@@ -1502,7 +1519,8 @@ yxt_dft(
         }
 
         // de-allocate thread local buffers
-        mkl_free(a);
+        if (a != NULL)
+            mkl_free(a);
     }
 
     DftiFreeDescriptor(&dfti_handle);
@@ -1512,7 +1530,7 @@ yxt_dft(
 /** yxt class C API **/
 
 yxt_handle
-yxt_new(ssize_t *shape)
+yxt_new(const ssize_t *shape)
 {
     try {
         return reinterpret_cast<yxt_handle>(new yxt(shape));
@@ -1543,8 +1561,8 @@ yxt_get_buffer(yxt_handle handle, ssize_t *shape, ssize_t *strides)
 #define YXT_IPCF(function_name, input_type, output_type) \
     int function_name(                                   \
         yxt_handle handle,                               \
-        input_type *data,                                \
-        input_type *channel,                             \
+        const input_type *data,                          \
+        const input_type *channel,                       \
         ssize_t *strides,                                \
         output_type *out,                                \
         ssize_t *outstrides,                             \
@@ -1595,8 +1613,8 @@ YXT_IPCF(yxt_ipcf_Hd, uint16_t, double)
 int
 yxt_crosscorrelate_hf(
     yxt_handle handle,
-    int16_t *data,
-    int16_t *channel,
+    const int16_t *data,
+    const int16_t *channel,
     ssize_t *strides,
     float *out,
     ssize_t *outstrides,
@@ -1635,11 +1653,11 @@ yxt_crosscorrelate_hf(
 #define YXT_IMSD(function_name, input_type, output_type) \
     int function_name(                                   \
         yxt_handle handle,                               \
-        input_type *data,                                \
+        const input_type *data,                          \
         ssize_t *strides,                                \
-        input_type *data1,                               \
+        const input_type *data1,                         \
         ssize_t *strides1,                               \
-        int32_t *mask,                                   \
+        const int32_t *mask,                             \
         ssize_t *maskstrides,                            \
         int32_t maskmode,                                \
         output_type *out,                                \
@@ -1690,11 +1708,11 @@ YXT_IMSD(yxt_imsd_Hd, uint16_t, double)
 #define YXT_LSTICS(function_name, input_type, output_type) \
     int function_name(                                     \
         yxt_handle handle,                                 \
-        input_type *data,                                  \
+        const input_type *data,                            \
         ssize_t *strides,                                  \
-        input_type *data1,                                 \
+        const input_type *data1,                           \
         ssize_t *strides1,                                 \
-        int32_t *mask,                                     \
+        const int32_t *mask,                               \
         ssize_t *maskstrides,                              \
         int32_t maskmode,                                  \
         output_type *out,                                  \
@@ -1749,7 +1767,7 @@ YXT_LSTICS(yxt_lstics_Hd, uint16_t, double)
 #define YXT_APCF(function_name, input_type, output_type) \
     int function_name(                                   \
         yxt_handle handle,                               \
-        input_type *data,                                \
+        const input_type *data,                          \
         ssize_t *strides,                                \
         output_type *out,                                \
         ssize_t *outstrides,                             \
@@ -1842,7 +1860,7 @@ YXT_CORBLCH(yxt_correct_bleaching_H, uint16_t)
 
 #define YXT_DFT(function_name, input_type, output_type)                     \
     int function_name(                                                      \
-        input_type *data,                                                   \
+        const input_type *data,                                             \
         ssize_t *shape,                                                     \
         ssize_t *strides,                                                   \
         output_type *out,                                                   \
