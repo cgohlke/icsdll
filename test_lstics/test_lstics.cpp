@@ -91,16 +91,13 @@ main()
         free(data);
         return 5;
     }
-    // double offset[2] = { -1.0, -1.0 };
-    /* ssize_t npoints = */
-    radial(lines, linesshape[0], linesshape[1], NULL, ICS_RADIUS);
-    /*
-    printf("Lines");
-    for (int i = 0; i < npoints *2; i+=2) {
-        printf(" %d,%d", (int)lines[i], (int)lines[i+1]);
+    if (radial(lines, linesshape[0], linesshape[1], NULL, ICS_RADIUS) !=
+        linesshape[0] * linesshape[1]) {
+        fputs("radial failed\n", stderr);
+        free(lines);
+        free(data);
+        return 13;
     }
-    printf("\n");
-    */
 
     // open yxt handle
     yxt_handle handle = yxt_new(shape);
@@ -129,6 +126,14 @@ main()
         return 7;
     }
     nbins = logbins(shape[2] / 2, nbins, bins);
+    if (nbins < 1) {
+        fputs("logbins failed\n", stderr);
+        yxt_del(handle);
+        free(bins);
+        free(lines);
+        free(data);
+        return 14;
+    }
     printf("Bins");
     for (ssize_t i = 0; i < nbins; i++) {
         printf(" %zd", bins[i]);
