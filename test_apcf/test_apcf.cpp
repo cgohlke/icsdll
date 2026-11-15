@@ -152,6 +152,13 @@ main()
         return 6;
     }
     nbins = logbins(shape[2] / 2, nbins, bins);
+    if (nbins < 1) {
+        fputs("logbins failed\n", stderr);
+        yxt_del(handle);
+        free(data);
+        free(bins);
+        return 7;
+    }
     printf("Bins");
     for (ssize_t i = 0; i < nbins; i++) {
         printf(" %zd", bins[i]);
