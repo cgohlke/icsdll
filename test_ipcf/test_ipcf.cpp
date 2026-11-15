@@ -84,6 +84,13 @@ main()
         return 5;
     }
     nbins = logbins(shape[2] / 2, nbins, bins);
+    if (nbins < 1) {
+        fputs("logbins failed\n", stderr);
+        yxt_del(handle);
+        free(data);
+        free(bins);
+        return 30;
+    }
     printf("Bins");
     for (ssize_t i = 0; i < nbins; i++) {
         printf(" %zd", bins[i]);
@@ -102,6 +109,14 @@ main()
         return 6;
     }
     npoints = circle(radius, points, 0);
+    if (npoints < 1) {
+        fputs("circle failed\n", stderr);
+        yxt_del(handle);
+        free(data);
+        free(bins);
+        free(points);
+        return 31;
+    }
     printf("Points");
     for (ssize_t i = 0; i < npoints * 2; i += 2) {
         printf(" %zd,%zd", points[i], points[i + 1]);
@@ -158,7 +173,7 @@ main()
         filter,
         nthreads);
     if (ret != ICS_OK) {
-        fputs("yxt_ipcf_Hf failed", stderr);
+        fputs("yxt_ipcf_Hf failed\n", stderr);
         yxt_del(handle);
         free(data);
         free(bins);
@@ -306,7 +321,20 @@ main()
         free(fstatus);
         return 14;
     }
-    bins2times_f(bins, nbins, frametime, times);
+    ret = bins2times_f(bins, nbins, frametime, times);
+    if (ret != ICS_OK) {
+        fputs("bins2times_f failed\n", stderr);
+        yxt_del(handle);
+        free(data);
+        free(bins);
+        free(points);
+        free(out);
+        free(ix);
+        free(ifx);
+        free(fstatus);
+        free(times);
+        return 32;
+    }
     printf("Times");
     for (ssize_t i = 0; i < nbins; i++) {
         printf(" %.3f", times[i]);
@@ -315,6 +343,7 @@ main()
 
     // squared distances
     float distance;  // average distance
+    float distance2 = 0.0f;  // average squared distance
     float *distances = static_cast<float *>(malloc(npoints * sizeof(float)));
     if (distances == NULL) {
         fputs("Memory error: distances", stderr);
@@ -330,13 +359,28 @@ main()
         return 15;
     }
     distance = points2distances_f(points, npoints, pixelsize, distances);
+    if (distance < 0.0f) {
+        fputs("points2distances_f failed\n", stderr);
+        yxt_del(handle);
+        free(data);
+        free(bins);
+        free(points);
+        free(out);
+        free(ix);
+        free(ifx);
+        free(fstatus);
+        free(times);
+        free(distances);
+        return 33;
+    }
     printf("Distances");
     for (ssize_t i = 0; i < npoints; i++) {
         printf(" %.2f", distances[i]);
         distances[i] *= distances[i];  // square distances
+        distance2 += distances[i];
     }
+    distance2 /= static_cast<float>(npoints);
     printf("\nAverage distance: %.3f\n", distance);
-    distance *= distance;  // square distance
 
     t = clock();
 
@@ -550,7 +594,7 @@ main()
         shapeout,
         stridesout,
         times,
-        distances,
+        &distance2,
         args,
         bounds,
         ax,
