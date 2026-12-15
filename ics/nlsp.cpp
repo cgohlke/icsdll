@@ -1,12 +1,42 @@
-/* nlsp.cpp
+/**
+ * @file nlsp.cpp
+ * @brief Implementation of the nlsp class and fitting functions.
+ */
 
-Implementation of fitting functions for the ICS library.
-
+/*
 Copyright (c) 2016-2026, Christoph Gohlke
-This source code is distributed under the BSD 3-Clause license.
+All rights reserved.
 
-Refer to the header file 'ics.h' for documentation and license.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+
+/*
+Any code or documentation derived from this source or its documentation,
+including ports, translations, and reimplementations, whether produced by
+humans or AI, MUST retain the above copyright notice and the license text.
 */
 
 #include "mkl_types.h"
@@ -19,7 +49,7 @@ Refer to the header file 'ics.h' for documentation and license.
 #include "ics.h"
 #include "ics.hpp"
 
-/* Objective function for fitting 1D pCF. */
+/* objective function for fitting 1D pCF, documented in ics.h */
 void
 nlsp_1dpcf(MKL_INT *m, MKL_INT *n, double *x, double *f, void *extra)
 {
@@ -50,18 +80,16 @@ nlsp_1dpcf(MKL_INT *m, MKL_INT *n, double *x, double *f, void *extra)
     }
 }
 
-/* Initialize solver of non-linear least squares problem with linear boundary
-constraints.
-
-Parameters
-----------
-
-model : int
-    Select the objective function. One of `ICS_NLSP_`.
-shape : ssize_t*
-    The shape of the input data. Defines the length of x.
-
-*/
+/**
+ * @brief Construct solver of nonlinear least squares problem.
+ *
+ * Initialize solver with default settings: 400 iterations, 200 trial step
+ * iterations, precisions of 1e-10, and bounds of +-1e9.
+ *
+ * @param[in] model Objective function. One of ICS_NLSP_*.
+ * @param[in] shape Shape of the input data. Defines the length of x.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 nlsp::nlsp(int model, ssize_t *shape)
 {
     // initialize pointers to NULL for safe cleanup on partial allocation
@@ -87,6 +115,9 @@ nlsp::nlsp(int model, ssize_t *shape)
     }
 
     // shape and dimensions
+    if (shape == NULL) {
+        throw ICS_VALUE_ERROR;
+    }
     ssize_t product = 1;
     for (int i = 0; i < ndim_; i++) {
         const ssize_t s = shape[i];
@@ -100,6 +131,10 @@ nlsp::nlsp(int model, ssize_t *shape)
         throw ICS_VALUE_ERROR;
     }
     m_ = (MKL_INT)product;
+
+    extra_ = new nlsp_extra_t;
+    extra_->x = NULL;
+    extra_->y = NULL;
 
     // memory allocation
     // pointers are pre-initialized to NULL so destructor can safely
@@ -126,6 +161,7 @@ nlsp::nlsp(int model, ssize_t *shape)
             mkl_free(y_);
         if (x_ != NULL)
             mkl_free(x_);
+        delete extra_;
         throw ICS_MEMORY_ERROR;
     }
 
@@ -152,13 +188,9 @@ nlsp::nlsp(int model, ssize_t *shape)
         lw_[i] = -1e9;
         up_[i] = 1e9;
     }
-
-    extra_ = new nlsp_extra_t;
-    extra_->x = NULL;
-    extra_->y = NULL;
 }
 
-/* Class destructor: release buffers and handles. */
+/** @brief Destruct nlsp instance and release buffers and handles. */
 nlsp::~nlsp()
 {
     delete extra_;
@@ -181,24 +213,20 @@ nlsp::~nlsp()
         mkl_free(y_);
 }
 
-/* Set various solver parameters.
-
-Parameters
-----------
-
-iter1 : int
-    Specifies the maximum number of iterations.
-iter2
-    Specifies the maximum number of iterations of trial step calculation.
-eps : double*
-    Array of size 6 values defining the stopping criteria.
-eps_jac : double
-    Precision of the Jacobian matrix calculation.
-rs : double
-    Definition of initial size of the trust region
-    (boundary of the trial step).
-
-*/
+/**
+ * @brief Set solver parameters.
+ *
+ * Non-positive values, except rs, do not change the current settings.
+ *
+ * @param[in] iter1 Maximum number of iterations.
+ * @param[in] iter2 Maximum number of iterations of trial step
+ *     calculation.
+ * @param[in] eps Array of 6 values defining the stopping criteria.
+ *     May be NULL.
+ * @param[in] eps_jac Precision of the Jacobian matrix calculation.
+ * @param[in] rs Initial size of the trust region (boundary of the trial
+ *     step).
+ */
 void
 nlsp::set(MKL_INT iter1, MKL_INT iter2, double *eps, double eps_jac, double rs)
 {
@@ -221,15 +249,23 @@ nlsp::set(MKL_INT iter1, MKL_INT iter2, double *eps, double eps_jac, double rs)
     }
 }
 
-/* Solves a nonlinear least squares problem using RCI and the Trust-Region
-algorithm.
-
-Parameters
-----------
-
-...
-
-*/
+/**
+ * @brief Solve nonlinear least squares problem.
+ *
+ * Uses the MKL reverse communication interface and Trust-Region
+ * algorithm, with boundary constraints if bounds are given.
+ *
+ * @param[in] data 1D array of function values to fit.
+ * @param[in] strides Byte stride of data.
+ * @param[in] extra Constants passed to the objective function, for example
+ *     the x axis values. See nlsp_1dpcf().
+ * @param[in] guess Initial guess of variables. If NULL, use the current
+ *     solution vector.
+ * @param[in] bounds Lower and upper bound pairs of variables.
+ *     If NULL, solve without boundary constraints.
+ * @param[out] solution Solution vector. May be NULL.
+ * @throws int ICS_VALUE_ERROR, ICS_NOTIMPLEMENTED_ERROR, or MKL TR status.
+ */
 template <typename Ti>
 void
 nlsp::solve(
@@ -248,6 +284,10 @@ nlsp::solve(
     MKL_INT res = 0;
     // controls of rci cycle
     int successful = 0;
+
+    if ((data == NULL) || (strides == NULL) || (extra == NULL)) {
+        throw ICS_VALUE_ERROR;
+    }
 
     if (handle_ != NULL) {
         dtrnlsp_delete(&handle_);
@@ -385,15 +425,22 @@ nlsp::solve(
     }
 }
 
-/* Evaluate function using current solution vector.
-
-Computed values are stored in `data` array.
-
-*/
+/**
+ * @brief Evaluate objective function using current solution vector.
+ * @param[out] data 1D output array of computed function values.
+ * @param[in] strides Byte stride of data.
+ * @throws int ICS_VALUE_ERROR if solve() was not called.
+ */
 template <typename To>
 void
 nlsp::eval(To *data, const ssize_t *strides)
 {
+    if ((data == NULL) || (strides == NULL)) {
+        throw ICS_VALUE_ERROR;
+    }
+    if (extra_->x == NULL) {
+        throw ICS_VALUE_ERROR;  // solve was not called
+    }
     extra_->y = NULL;
     objective_(&m_, &n_, x_, y_, extra_);
 
@@ -412,26 +459,21 @@ nlsp::eval(To *data, const ssize_t *strides)
     }
 }
 
-/* Get solution statuses.
-
-Parameters
-----------
-
-iter : int
-    Contains the current number of iterations.
-st_cr : int
-    Contains the stop criterion.
-r1 : double
-    Contains the residual, (||y - f(x)||) given the initial x.
-r2 : double
-    Contains the final residual, that is, the value of the function
-    (||y - f(x)||) of the final x resulting from the algorithm operation.
-
-*/
+/**
+ * @brief Get solver status.
+ * @param[out] iter Current number of iterations.
+ * @param[out] st_cr Stop criterion.
+ * @param[out] r1 Residual ||y - f(x)|| of the initial x.
+ * @param[out] r2 Residual ||y - f(x)|| of the final x.
+ * @throws int ICS_VALUE_ERROR if solve() was not called, or MKL TR status.
+ */
 void
 nlsp::get(MKL_INT *iter, MKL_INT *st_cr, double *r1, double *r2)
 {
     MKL_INT res;
+    if ((handle_ == NULL) && (handle_bc_ == NULL)) {
+        throw ICS_VALUE_ERROR;  // solve was not called
+    }
     if (handle_ == NULL) {
         res = dtrnlspbc_get(&handle_bc_, iter, st_cr, r1, r2);
     }
@@ -443,93 +485,59 @@ nlsp::get(MKL_INT *iter, MKL_INT *st_cr, double *r1, double *r2)
     }
 }
 
-/* Fit 1D pair correlation functions to the output of the yxt::ipcf function.
-
-Parameters
-----------
-
-ipcf : Ti*
-    Pointer to 4D array of cross correlation carpets at each pixel.
-    The order of the axes is length, width, npoints, nbins.
-    Pair correlation functions starting with NaN ill not be processed.
-shape : ssize_t*
-    Pointer to four integers defining the sizes in y, x, points, and bins
-    dimensions of the `ipcf` array:
-    [image length, image width, number of angles/points, number time points].
-strides : ssize_t*
-    Pointer to 4 integers defining the strides of the `ipcf` array.
-    The last stride must be sizeof(To), i.e. the last axis is contiguous.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-times : Tx*
-    Pointer to array of length shape[3] containing times of the bins.
-distances : Tx*
-    If `average`, pointer to a single value containing the average squared
-    distance.
-    If not `average`, pointer to array of length shape[2] containing squared
-    distances of the points.
-args : Tx*
-    Pointer to array of 7 values:
-    DCinit : initial guess of DC variable.
-    Dinit : initial guess of Diffusion coefficient variable.
-    W2 : constant.
-bounds : Tx*
-    If NULL, a solver without bounds constraints is used.
-    If not NULL, a pointer to array of 4 values:
-    DClower : lower bound of DC.
-    DCupper : upper bound of DC.
-    Dlower : lower bound of D.
-    Dupper : upper bound of D.
-ix : Tx*
-    Pointer to 4D output array of fitted DC and D values.
-    If not `average`, the array shape is (shape[0], shape[1], shape[2], 2).
-    If `average`, the array shape is (shape[0], shape[1], 1, 2).
-stridesx : ssize_t*
-    Pointer to 4 integers defining the strides of the `ix` array.
-ifx : To*
-    Pointer to 4D output array of computed function values.
-    If not `average`, the array shape is
-    (shape[0], shape[1], shape[2], shape[3]).
-    If `average`, the array shape is (shape[0], shape[1], 1, shape[3]).
-stridesfx : ssize_t*
-    Pointer to 4 integers defining the strides of the `ifx` array.
-status : Tx*
-    Pointer to 4D output array of 4 status values returned by the solver.
-    If not `average`, the array shape is (shape[0], shape[1], shape[2], 4).
-    If `average`, the array shape is (shape[0], shape[1], 1, 4).
-    iter (int):
-        Contains the current number of iterations.
-    st_cr (int):
-        Contains the stop criterion.
-    r1:
-        Contains the residual, (||y - f(x)||) given the initial x.
-    r2:
-        Contains the final residual for the final x.
-stridesstatus : ssize_t*
-    Pointer to 4 integers defining the strides of the `status` array.
-settings : Tx*
-    If not NULL, pointer to array of 10 values defining solver properties:
-    iter1 :
-        maximum number of iterations (integer).
-    iter2 :
-        maximum number of iterations of trial step calculation (integer).
-    eps[6] :
-        stopping criteria.
-    eps_jac :
-        precision of Jacobian matrix calculation.
-    rs :
-        definition of initial size of the trust region (boundary of the trial
-        step).
-average : bool
-    If true (not zero), average the values of the third axis (points) before
-    fitting.
-    If false (zero), fit all pair correlation functions individually.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loops along the first
-    axis. Set to zero for OpenMP default. For each thread, a nlsp instance
-    is allocated.
-
-*/
+/**
+ * @brief Fit 1D pair correlation functions to output of yxt::ipcf.
+ *
+ * Fits the model of nlsp_1dpcf() to each pair correlation function,
+ * skipping the first and last time points. Failed fits are skipped and
+ * their outputs are not written.
+ *
+ * @param[in] ipcf 4D array of cross correlation carpets at each pixel.
+ *     The order of the axes is length, width, npoints, nbins.
+ *     Pair correlation functions starting with NaN are not processed.
+ * @param[in] shape 4 sizes of the ipcf array in y, x, points, and bins
+ *     dimensions: image length, image width, number of angles/points,
+ *     number of time points. The number of time points must be >= 3.
+ * @param[in] strides 4 byte strides of the ipcf array.
+ * @param[in] times Array of shape[3] times of the bins.
+ * @param[in] distances If average, a single value containing the average
+ *     squared distance. Else an array of shape[2] squared distances of the
+ *     points.
+ * @param[in] args Array of values, of which the first 3 are used:
+ *     initial guess of DC, initial guess of diffusion coefficient D, and
+ *     squared waist W2.
+ * @param[in] bounds If NULL, a solver without bounds constraints is used.
+ *     Else an array of 4 values: lower bound of DC, upper bound of DC,
+ *     lower bound of D, upper bound of D.
+ * @param[out] ix 4D output array of fitted DC and D values.
+ *     If not average, the array shape is (shape[0], shape[1], shape[2], 2).
+ *     If average, the array shape is (shape[0], shape[1], 1, 2).
+ *     May be NULL.
+ * @param[in] stridesx 4 byte strides of the ix array.
+ * @param[out] ifx 4D output array of computed function values.
+ *     If not average, the array shape is
+ *     (shape[0], shape[1], shape[2], shape[3]).
+ *     If average, the array shape is (shape[0], shape[1], 1, shape[3]).
+ *     May be NULL.
+ * @param[in] stridesfx 4 byte strides of the ifx array.
+ * @param[out] status 4D output array of 4 status values returned by the
+ *     solver: number of iterations, stop criterion, initial residual, and
+ *     final residual.
+ *     If not average, the array shape is (shape[0], shape[1], shape[2], 4).
+ *     If average, the array shape is (shape[0], shape[1], 1, 4).
+ *     May be NULL.
+ * @param[in] stridesstatus 4 byte strides of the status array.
+ * @param[in] settings If not NULL, array of 10 values defining solver
+ *     properties: iter1, iter2, eps[6], eps_jac, and rs.
+ *     See nlsp::set().
+ * @param[in] average If true, average the values of the third axis
+ *     (points) before fitting. Else fit all pair correlation functions
+ *     individually.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loops along the first axis. Set to zero for OpenMP default.
+ *     For each thread, an nlsp instance is allocated.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 template <typename Ti, typename To, typename Tx>
 void
 ipcf_nlsp_1dpcf(
@@ -550,7 +558,12 @@ ipcf_nlsp_1dpcf(
     const bool average,
     const int nthreads)
 {
-    if ((ipcf == NULL) || (shape == NULL) || (times == NULL)) {
+    if ((ipcf == NULL) || (shape == NULL) || (strides == NULL) ||
+        (times == NULL) || (distances == NULL) || (args == NULL)) {
+        throw ICS_VALUE_ERROR;
+    }
+    if ((shape[0] < 1) || (shape[1] < 1) || (shape[2] < 1) ||
+        (shape[3] < 3)) {
         throw ICS_VALUE_ERROR;
     }
 
@@ -583,6 +596,8 @@ ipcf_nlsp_1dpcf(
         }
     }
 
+    int error = ICS_OK;
+
 #pragma omp parallel num_threads(nthreads)
     {
         // thread-local variables
@@ -598,17 +613,28 @@ ipcf_nlsp_1dpcf(
                     (double)settings[9]);
             }
         }
+        catch (const int e) {
+            worker = NULL;
+            set_error(error, e);
+        }
         catch (...) {
             worker = NULL;
+            set_error(error, ICS_MEMORY_ERROR);
         }
 
         double *averaged = NULL;
         if (average) {
             averaged = (double *)mkl_malloc(shape[3] * sizeof(double), 64);
+            if (averaged == NULL) {
+                set_error(error, ICS_MEMORY_ERROR);
+            }
         }
         double *solution = (double *)mkl_malloc(2 * sizeof(double), 64);
         double *extra =
             (double *)mkl_malloc((ntimes + 2) * sizeof(double), 64);
+        if ((solution == NULL) || (extra == NULL)) {
+            set_error(error, ICS_MEMORY_ERROR);
+        }
         if (extra != NULL) {
             for (int i = 0; i < ntimes; i++) {
                 extra[i] = (double)times[i + 1];  // skip first time point
@@ -643,7 +669,7 @@ ipcf_nlsp_1dpcf(
                         averaged[m] /= (double)shape[2];
                     }
 
-                    // solve
+                    // solve; failed fits are skipped, outputs not written
                     try {
                         const ssize_t stride = sizeof(double);
                         worker->solve(
@@ -653,55 +679,38 @@ ipcf_nlsp_1dpcf(
                             (double *)guess,
                             (double *)bounds_,
                             solution);  // skip first point
-                    }
-                    /*
-                    catch (int e) {
-                        if (bstatus) {
-                            const ssize_t offset = i * stridesstatus[0] + j *
-                    stridesstatus[1];
-                            *((Tx *)(pstatus + offset + stridesstatus[3])) =
-                    (Tx)e;
+
+                        if (bifx) {
+                            // evaluate
+                            worker->eval(
+                                (To *)(pifx + i * stridesfx[0] +
+                                       j * stridesfx[1] + stridesfx[3]),
+                                &stridesfx[3]);  // skip first point
                         }
-                        continue;
+                        if (bix) {
+                            // save solution
+                            const ssize_t offset =
+                                i * stridesx[0] + j * stridesx[1];
+                            *((Tx *)(pix + offset)) = (Tx)solution[0];
+                            *((Tx *)(pix + offset + stridesx[3])) =
+                                (Tx)solution[1];
+                        }
+                        if (bstatus) {
+                            MKL_INT iter, st_cr;
+                            double r1, r2;
+                            worker->get(&iter, &st_cr, &r1, &r2);
+
+                            const ssize_t offset =
+                                i * stridesstatus[0] + j * stridesstatus[1];
+                            const ssize_t s3 = stridesstatus[3];
+                            *((Tx *)(pstatus + offset)) = (Tx)iter;
+                            *((Tx *)(pstatus + offset + s3)) = (Tx)st_cr;
+                            *((Tx *)(pstatus + offset + s3 * 2)) = (Tx)r1;
+                            *((Tx *)(pstatus + offset + s3 * 3)) = (Tx)r2;
+                        }
                     }
-                    */
                     catch (...) {
-#ifdef _DEBUG
-                        throw;
-#else
-                        continue;
-#endif
-                    }
-
-                    if (bifx) {
-                        // evaluate
-                        worker->eval(
-                            (To *)(pifx + i * stridesfx[0] + j * stridesfx[1] +
-                                   stridesfx[3]),
-                            &stridesfx[3]);  // skip first point
-                    }
-                    if (bix) {
-                        // save solution
-                        const ssize_t offset =
-                            i * stridesx[0] + j * stridesx[1];
-                        *((Tx *)(pix + offset)) = (Tx)solution[0];
-                        *((Tx *)(pix + offset + stridesx[3])) =
-                            (Tx)solution[1];
-                    }
-                    if (bstatus) {
-                        MKL_INT iter, st_cr;
-                        double r1, r2;
-                        worker->get(&iter, &st_cr, &r1, &r2);
-
-                        const ssize_t offset =
-                            i * stridesstatus[0] + j * stridesstatus[1];
-                        *((Tx *)(pstatus + offset)) = (Tx)iter;
-                        *((Tx *)(pstatus + offset + stridesstatus[3])) =
-                            (Tx)st_cr;
-                        *((Tx *)(pstatus + offset + stridesstatus[3] * 2)) =
-                            (Tx)r1;
-                        *((Tx *)(pstatus + offset + stridesstatus[3] * 3)) =
-                            (Tx)r2;
+                        ;
                     }
                     continue;
                 }
@@ -716,7 +725,7 @@ ipcf_nlsp_1dpcf(
                         continue;
                     }
 
-                    // solve
+                    // solve; failed fits are skipped, outputs not written
                     extra[ntimes + 1] = (double)distances[k];
                     try {
                         worker->solve(
@@ -726,45 +735,41 @@ ipcf_nlsp_1dpcf(
                             (double *)guess,
                             (double *)bounds_,
                             solution);
+
+                        if (bifx) {
+                            // evaluate
+                            worker->eval(
+                                (To *)(pifx + i * stridesfx[0] +
+                                       j * stridesfx[1] + k * stridesfx[2] +
+                                       stridesfx[3]),
+                                &stridesfx[3]);  // skip first point
+                        }
+                        if (bix) {
+                            // save solution
+                            const ssize_t offset = i * stridesx[0] +
+                                                   j * stridesx[1] +
+                                                   k * stridesx[2];
+                            *((Tx *)(pix + offset)) = (Tx)solution[0];
+                            *((Tx *)(pix + offset + stridesx[3])) =
+                                (Tx)solution[1];
+                        }
+                        if (bstatus) {
+                            MKL_INT iter, st_cr;
+                            double r1, r2;
+                            worker->get(&iter, &st_cr, &r1, &r2);
+
+                            const ssize_t offset = i * stridesstatus[0] +
+                                                   j * stridesstatus[1] +
+                                                   k * stridesstatus[2];
+                            const ssize_t s3 = stridesstatus[3];
+                            *((Tx *)(pstatus + offset)) = (Tx)iter;
+                            *((Tx *)(pstatus + offset + s3)) = (Tx)st_cr;
+                            *((Tx *)(pstatus + offset + s3 * 2)) = (Tx)r1;
+                            *((Tx *)(pstatus + offset + s3 * 3)) = (Tx)r2;
+                        }
                     }
                     catch (...) {
-#ifdef _DEBUG
-                        throw;
-#else
-                        continue;
-#endif
-                    }
-                    if (bifx) {
-                        // evaluate
-                        worker->eval(
-                            (To *)(pifx + i * stridesfx[0] + j * stridesfx[1] +
-                                   k * stridesfx[2] + stridesfx[3]),
-                            &stridesfx[3]);  // skip first point
-                    }
-                    if (bix) {
-                        // save solution
-                        const ssize_t offset = i * stridesx[0] +
-                                               j * stridesx[1] +
-                                               k * stridesx[2];
-                        *((Tx *)(pix + offset)) = (Tx)solution[0];
-                        *((Tx *)(pix + offset + stridesx[3])) =
-                            (Tx)solution[1];
-                    }
-                    if (bstatus) {
-                        MKL_INT iter, st_cr;
-                        double r1, r2;
-                        worker->get(&iter, &st_cr, &r1, &r2);
-
-                        const ssize_t offset = i * stridesstatus[0] +
-                                               j * stridesstatus[1] +
-                                               k * stridesstatus[2];
-                        *((Tx *)(pstatus + offset)) = (Tx)iter;
-                        *((Tx *)(pstatus + offset + stridesstatus[3])) =
-                            (Tx)st_cr;
-                        *((Tx *)(pstatus + offset + stridesstatus[3] * 2)) =
-                            (Tx)r1;
-                        *((Tx *)(pstatus + offset + stridesstatus[3] * 3)) =
-                            (Tx)r2;
+                        ;
                     }
                 }
             }
@@ -777,16 +782,17 @@ ipcf_nlsp_1dpcf(
             mkl_free(averaged);
         if (solution != NULL)
             mkl_free(solution);
+
+        // release MKL memory of this thread
+        mkl_thread_free_buffers();
     }
     if (bounds_ != NULL)
         delete[] bounds_;
     if (eps_ != NULL)
         delete[] eps_;
-
-    /* Release internal Intel(R) MKL memory that might be used for
-    computations. NOTE: It is important to call the routine below to avoid
-    memory leaks unless you disable Intel(R) MKL Memory Manager */
-    mkl_free_buffers();
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
 /* C API */
@@ -823,6 +829,9 @@ nlsp_solve_f(
     double *bounds,
     double *solution)
 {
+    if (handle == NULL) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<nlsp_handle>(handle)->solve(
             data, strides, extra, guess, bounds, solution);
@@ -846,6 +855,9 @@ nlsp_solve_d(
     double *bounds,
     double *solution)
 {
+    if (handle == NULL) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<nlsp_handle>(handle)->solve(
             data, strides, extra, guess, bounds, solution);
@@ -862,6 +874,9 @@ nlsp_solve_d(
 int
 nlsp_eval_f(nlsp_handle handle, float *data, const ssize_t *strides)
 {
+    if (handle == NULL) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<nlsp_handle>(handle)->eval(data, strides);
     }
@@ -877,6 +892,9 @@ nlsp_eval_f(nlsp_handle handle, float *data, const ssize_t *strides)
 int
 nlsp_eval_d(nlsp_handle handle, double *data, const ssize_t *strides)
 {
+    if (handle == NULL) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<nlsp_handle>(handle)->eval(data, strides);
     }
@@ -894,6 +912,10 @@ nlsp_get(
     nlsp_handle handle, ssize_t *iter, ssize_t *st_cr, double *r1, double *r2)
 {
     MKL_INT iter_, st_cr_;
+    if ((handle == NULL) || (iter == NULL) || (st_cr == NULL) ||
+        (r1 == NULL) || (r2 == NULL)) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<nlsp_handle>(handle)->get(&iter_, &st_cr_, r1, r2);
         *iter = (ssize_t)iter_;
@@ -917,6 +939,9 @@ nlsp_set(
     double eps_jac,
     double rs)
 {
+    if (handle == NULL) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<nlsp_handle>(handle)->set(
             (MKL_INT)iter1, (MKL_INT)iter2, eps, eps_jac, rs);
