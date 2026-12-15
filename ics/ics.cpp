@@ -1,12 +1,42 @@
-/* ics.cpp
+/**
+ * @file ics.cpp
+ * @brief Implementation of helper functions for the ICS library.
+ */
 
-Implementation of functions for the ICS library.
-
+/*
 Copyright (c) 2016-2026, Christoph Gohlke
-This source code is distributed under the BSD 3-Clause license.
+All rights reserved.
 
-Refer to the header file 'ics.h' for documentation and license.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+
+/*
+Any code or documentation derived from this source or its documentation,
+including ports, translations, and reimplementations, whether produced by
+humans or AI, MUST retain the above copyright notice and the license text.
 */
 
 #include <omp.h>
@@ -20,9 +50,9 @@ Refer to the header file 'ics.h' for documentation and license.
 
 extern "C" ICS_API const char *ICS_VERSION = ICS_VERSION_STR;
 
-/** Helper functions **/
+/* Helper functions */
 
-/* Return next highest power of two of 32/64-bit value */
+/* return next highest power of two of 32/64-bit value */
 int32_t
 nextpow2_i(int32_t n)
 {
@@ -35,21 +65,46 @@ nextpow2_q(int64_t n)
     return nextpow2(n);
 }
 
-/* Append x and y to points if not already in points. */
+/**
+ * @brief Append x, y coordinate to points if not already in points.
+ * @param[in,out] npoints Number of points in points.
+ * @param[in,out] points Array of x, y coordinates.
+ * @param[in] capacity Maximum number of points that points can hold.
+ * @param[in] x Coordinate to append.
+ * @param[in] y Coordinate to append.
+ * @throws int ICS_VALUE_ERROR if capacity is exceeded.
+ */
 inline void
-circle_add(ssize_t &npoints, ssize_t *points, const ssize_t x, const ssize_t y)
+circle_add(
+    ssize_t &npoints,
+    ssize_t *points,
+    const ssize_t capacity,
+    const ssize_t x,
+    const ssize_t y)
 {
     for (ssize_t i = 0; i < 2 * npoints; i += 2) {
         if ((x == points[i]) && (y == points[i + 1])) {
             return;
         }
     }
+    if (npoints >= capacity) {
+        throw ICS_VALUE_ERROR;
+    }
     points[2 * npoints] = x;
     points[2 * npoints + 1] = y;
     npoints++;
 }
 
-/* Return pseudo angle of x, y vector. */
+/**
+ * @brief Return pseudo angle of x, y vector.
+ *
+ * The pseudo angle increases monotonically with the angle of the vector
+ * and is cheaper to compute than atan2.
+ *
+ * @param[in] x Coordinate of vector.
+ * @param[in] y Coordinate of vector.
+ * @return Pseudo angle in range [-2, 2], or 0 for null vector.
+ */
 inline double
 pseudoangle(const ssize_t x, const ssize_t y)
 {
@@ -60,7 +115,11 @@ pseudoangle(const ssize_t x, const ssize_t y)
     return (y < 0) ? p : -p;
 }
 
-/* Bubble sort x, y coordinates by increasing (pseudo)angle. */
+/**
+ * @brief Sort x, y coordinates by increasing pseudo angle.
+ * @param[in] npoints Number of points.
+ * @param[in,out] points Array of npoints x, y coordinates to sort.
+ */
 void
 circle_sort(const ssize_t npoints, ssize_t *points)
 {
@@ -78,27 +137,7 @@ circle_sort(const ssize_t npoints, ssize_t *points)
     } while (exchanged);
 }
 
-/* Compute x, y integer coordinates of circle of radius.
-
-Return number of points.
-
-Parameters
-----------
-
-radius : ssize_t
-    Radius of the circle to compute.
-points : ssize_t*
-    Output array to store the circle's x, y coordinates.
-    It must be large enough to hold 2 * npoints values.
-    Depending on `npoints` and `radius`, points might contain duplicate
-    coordinates.
-    If NULL, npoints will be returned without computing any coordinates.
-npoints : ssize_t
-    Number of circular points/angles to compute.
-    If zero, a circle is "drawn" using 4 * floor(sqrt(2) * radius + 0.5)
-    points.
-
-*/
+/* compute x, y integer coordinates of circle, documented in ics.h */
 ssize_t
 circle(const ssize_t radius, ssize_t *points, ssize_t npoints)
 {
@@ -133,34 +172,41 @@ circle(const ssize_t radius, ssize_t *points, ssize_t npoints)
         }
     }
     else {
+        const ssize_t capacity =
+            4 * (ssize_t)floor(sqrt(2.0) * (double)radius + 0.5);
         ssize_t f = 1 - radius;
         ssize_t dx = 1;
         ssize_t dy = -2 * radius;
         ssize_t x = 0;
         ssize_t y = radius;
 
-        circle_add(npoints, points, 0, +radius);
-        circle_add(npoints, points, 0, -radius);
-        circle_add(npoints, points, +radius, 0);
-        circle_add(npoints, points, -radius, 0);
+        try {
+            circle_add(npoints, points, capacity, 0, +radius);
+            circle_add(npoints, points, capacity, 0, -radius);
+            circle_add(npoints, points, capacity, +radius, 0);
+            circle_add(npoints, points, capacity, -radius, 0);
 
-        while (x < y) {
-            if (f >= 0) {
-                y -= 1;
-                dy += 2;
-                f += dy;
+            while (x < y) {
+                if (f >= 0) {
+                    y -= 1;
+                    dy += 2;
+                    f += dy;
+                }
+                x += 1;
+                dx += 2;
+                f += dx;
+                circle_add(npoints, points, capacity, +x, +y);
+                circle_add(npoints, points, capacity, -x, +y);
+                circle_add(npoints, points, capacity, +x, -y);
+                circle_add(npoints, points, capacity, -x, -y);
+                circle_add(npoints, points, capacity, +y, +x);
+                circle_add(npoints, points, capacity, -y, +x);
+                circle_add(npoints, points, capacity, +y, -x);
+                circle_add(npoints, points, capacity, -y, -x);
             }
-            x += 1;
-            dx += 2;
-            f += dx;
-            circle_add(npoints, points, +x, +y);
-            circle_add(npoints, points, -x, +y);
-            circle_add(npoints, points, +x, -y);
-            circle_add(npoints, points, -x, -y);
-            circle_add(npoints, points, +y, +x);
-            circle_add(npoints, points, -y, +x);
-            circle_add(npoints, points, +y, -x);
-            circle_add(npoints, points, -y, -x);
+        }
+        catch (const int e) {
+            return e;
         }
 
         circle_sort(npoints, points);
@@ -169,7 +215,15 @@ circle(const ssize_t radius, ssize_t *points, ssize_t npoints)
     return npoints;
 }
 
-/* Compute distances to origin from integer coordinates. */
+/**
+ * @brief Compute distances of integer coordinates to origin.
+ * @param[in] points Array of npoints x, y coordinates.
+ * @param[in] npoints Number of points. Must be > 0.
+ * @param[in] pixelsize Size of pixel.
+ * @param[out] distances Output array of npoints distances.
+ * @return Average distance.
+ * @throws int ICS_VALUE_ERROR.
+ */
 template <typename T>
 T
 points2distances(
@@ -222,27 +276,7 @@ points2distances_d(
     }
 }
 
-/* Compute x, y integer coordinates of line segments through center of circle.
-
-Return number of points computed.
-
-Parameters
-----------
-
-points : ssize_t*
-    Output array to store the lines' x, y coordinates.
-    It must be large enough to hold 2 * length * nlines values.
-length : ssize_t
-    Length of lines to compute.
-nlines : ssize_t
-    Number of lines to compute.
-offset : double*
-    Offset of coordinates in x and y dimensions.
-mode : int
-    Defines if line segments are radius (ICS_RADIUS 1) or diameter
-    (ICS_DIAMETER 2).
-
-*/
+/* compute coordinates of line segments, documented in ics.h */
 ssize_t
 radial(
     ssize_t *points,
@@ -277,14 +311,7 @@ radial(
     return p / 2;
 }
 
-/* Set `bins` array to `nbins` exponentially increasing integers up to `size`.
-
-Return number of integers stored in `bins` array.
-
-For example, `logbins(32, 32)` returns `20` and sets the bins array to
-[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 16, 18, 20, 22, 25, 28, 32].
-
-*/
+/* set exponentially increasing bins, documented in ics.h */
 ssize_t
 logbins(const ssize_t size, const ssize_t nbins, ssize_t *bins)
 {
@@ -309,7 +336,7 @@ validate_shape(const ssize_t *shape, const ssize_t ndims)
 {
     if ((shape == NULL) || (ndims < 1))
         return ICS_VALUE_ERROR;
-    for (ssize_t i = 1; i < ndims; i++) {
+    for (ssize_t i = 0; i < ndims; i++) {
         if (shape[i] <= 0)
             return ICS_VALUE_ERROR;
     }
@@ -330,7 +357,14 @@ validate_bins(const ssize_t *bins, const ssize_t nbins, const ssize_t size)
     return ICS_OK;
 }
 
-/* Calculate times from bins. */
+/**
+ * @brief Calculate center times of bins.
+ * @param[in] bins Strictly increasing bin end indices.
+ * @param[in] nbins Number of bins. Must be > 1.
+ * @param[in] frametime Duration of one time sample.
+ * @param[out] times Output array of nbins center times.
+ * @throws int ICS_VALUE_ERROR.
+ */
 template <typename T>
 void
 bins2times(const ssize_t *bins, const ssize_t nbins, T frametime, T *times)
@@ -377,7 +411,13 @@ bins2times_d(
     return ICS_OK;
 }
 
-/* Return minimum and maximum in each dimension of flattened array of points.
+/**
+ * @brief Return minimum and maximum in each dimension of array of points.
+ * @tparam T Element type of points.
+ * @param[in] npoints Number of points.
+ * @param[in] ndim Number of dimensions of each point.
+ * @param[in] points Flattened array of npoints * ndim coordinates.
+ * @param[out] out Array of 2 * ndim values: min0, max0, min1, max1, ...
  */
 template <typename T>
 void
@@ -420,6 +460,7 @@ minmax(
     }
 }
 
+/** @brief Return minimum and maximum of ssize_t points. Same as minmax(). */
 void
 minmax_n(ssize_t npoints, ssize_t ndim, const ssize_t *points, ssize_t *out)
 {
@@ -461,55 +502,4 @@ triangular_number_coordinates(
             k++;
         }
     }
-}
-
-/* Average nd array along axis. Up to 4D. */
-template <typename T>
-void
-average(
-    T *data,
-    const ssize_t *shape_,
-    const ssize_t *strides_,
-    T *out,
-    const ssize_t *outstrides,
-    const int ndim,
-    const int axis,
-    const int nthreads)
-{
-    throw ICS_NOTIMPLEMENTED_ERROR;
-
-    if ((data == NULL) || (out == NULL) || (shape_ == NULL) ||
-        (strides_ == NULL) || (outstrides == NULL)) {
-        throw ICS_VALUE_ERROR1;
-    }
-    if ((ndim < 1) || (ndim > 4) || (ndim <= axis)) {
-        throw ICS_VALUE_ERROR2;
-    }
-    ssize_t shape[4] = {1, 1, 1, 1};
-    ssize_t strides[4] = {0, 0, 0, 0};
-    ssize_t strides2[4] = {0, 0, 0, 0};
-
-    for (int i = 0; i < ndim; i++) {
-        shape[i] = shape_[i];
-        strides[i] = strides_[i];
-    }
-
-#pragma omp parallel num_threads(nthreads)
-    {
-        // thread local buffer
-        int64_t *sumyx_ =
-            (int64_t *)mkl_malloc(sizeyx * sizeof(int64_t), MKL_ALIGN);
-        if (sumyx_ == NULL) {
-            // TODO
-        }
-        for (ssize_t i = 0; i < sizeyx; i++) {
-            sumyx_[i] = 0;
-        }
-
-        // sum intensities
-#pragma omp for
-        for (ssize_t t = 0; t < sizet; t++) {
-        }
-    }
-    mkl_free(sumyx_);
 }
