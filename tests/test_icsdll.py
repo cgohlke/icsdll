@@ -29,29 +29,44 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+# Any code or documentation derived from this source or its documentation,
+# including ports, translations, and reimplementations, whether produced by
+# humans or AI, MUST retain the above copyright notice and the license text.
+
 """Unit tests for the image correlation spectroscopy library ICSx64.dll.
 
-:Version: 2026.3.3
+:Version: 2026.12.16
 
 """
+
+from __future__ import annotations
 
 import math
 import os
 import sys
 import time
 from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
-VERSION = '2026.3.3'
-APIVERSION = '2026.3.3'
-HERE = os.path.dirname(__file__) + '/'
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from typing import Any
+
+    from numpy.typing import DTypeLike, NDArray
+
+
+VERSION = '2026.12.16'
+APIVERSION = '2026.12.16'
+HERE = Path(__file__).parent
 RNG = numpy.random.default_rng(42)
 
 
-def test_versions():
+def test_versions() -> None:
     """Test versions match."""
     ver = icsdll.__version__
     assert ver == VERSION
@@ -60,7 +75,7 @@ def test_versions():
     assert ver in icsdll.__doc__
 
 
-def test_logbins():
+def test_logbins() -> None:
     """Test logbins function."""
     # fmt: off
     assert_array_equal(
@@ -77,9 +92,9 @@ def test_logbins():
         logbins(2, 2)
 
 
-def test_circle():
+def test_circle() -> None:
     """Test circle function."""
-    assert_array_equal(circle(0), numpy.empty((0, 2), dtype='int64'))
+    assert_array_equal(circle(0), numpy.empty((0, 2), dtype=numpy.int64))
     assert_array_equal(circle(1), [[1, 0], [0, 1], [-1, 0], [0, -1]])
     # fmt: off
     assert_array_equal(
@@ -93,7 +108,7 @@ def test_circle():
     # fmt: on
 
 
-def test_radial():
+def test_radial() -> None:
     """Test radial function."""
     # fmt: off
     assert_array_equal(
@@ -103,13 +118,13 @@ def test_radial():
              0, 3, 0, 0, 0, 1, -1, 1, -1, 2, -2, 0, 0, 0, -1, 0, -2, 0, -3,
              0, 0, -1, -1, -1, -1, -2, -2, 0, 0, -1, 0, -2, 0, -3, 0, 0, 0,
              -1, 1, -1, 1, -2, 2],
-            dtype='intp',
+            dtype=numpy.intp,
         ).reshape((8, 4, 2))[:, :, ::-1],
     )
     # fmt: on
 
 
-def test_nextpow2():
+def test_nextpow2() -> None:
     """Test nextpow2 function."""
     assert nextpow2(1) == 1
     assert nextpow2(2) == 2
@@ -126,12 +141,12 @@ def test_nextpow2():
     assert nextpow2(2**20 + 1) == 2**21
 
 
-def test_bins2times():
+def test_bins2times() -> None:
     """Test bins2times function."""
     bins = logbins(32, 16)
     frametime = 0.01
 
-    times_f = bins2times(bins, frametime, dtype='float32')
+    times_f = bins2times(bins, frametime, dtype=numpy.float32)
     assert times_f.dtype == numpy.float32
     assert len(times_f) == len(bins)
     # first time is (bins[0] - 1) / 2 * frametime
@@ -139,7 +154,7 @@ def test_bins2times():
     # times should be monotonically non-decreasing, and strictly after first
     assert numpy.all(numpy.diff(times_f[1:]) > 0)
 
-    times_d = bins2times(bins, frametime, dtype='float64')
+    times_d = bins2times(bins, frametime, dtype=numpy.float64)
     assert times_d.dtype == numpy.float64
     assert len(times_d) == len(bins)
     assert_allclose(times_d[0], (bins[0] - 1) / 2.0 * frametime, atol=1e-15)
@@ -149,7 +164,7 @@ def test_bins2times():
     assert_allclose(times_f, times_d, rtol=1e-5)
 
 
-def test_rfftnd_mode_setter():
+def test_rfftnd_mode_setter() -> None:
     """Test rfftnd.mode setter changes correlation behavior."""
     shape = (256,)
     test = RNG.random(shape)
@@ -177,7 +192,7 @@ def test_rfftnd_mode_setter():
     assert not numpy.allclose(a, ref_default)
 
 
-def test_numpy_correlate1d():
+def test_numpy_correlate1d() -> None:
     """Test numpy_correlate1d matches numpy_correlate for 1D input."""
     shape = (256,)
     a = RNG.random(shape)
@@ -214,7 +229,7 @@ def test_numpy_correlate1d():
     assert_allclose(r2, result, rtol=1e-5)
 
 
-def test_rfftnd_autocorrelate444():
+def test_rfftnd_autocorrelate444() -> None:
     """Test rfft3d autocorrelate with Enrico's data."""
     test = numpy.zeros((4, 4, 4))
     for k in range(4):
@@ -223,7 +238,7 @@ def test_rfftnd_autocorrelate444():
                 test[k, j, i] = k * 4 * 4 + j * 4 + i
 
     a = test.copy()
-    t = numpy.zeros((17, 29, 51), dtype='float64')
+    t = numpy.zeros((17, 29, 51), dtype=numpy.float64)
     t -= 1.0
     t[3:11:2, 19:15:-1, 37:49:3] = a
     b = t[3:11:2, 19:15:-1, 37:49:3]  # a view
@@ -266,7 +281,7 @@ def test_rfftnd_autocorrelate444():
         assert numpy.allclose(out, test_out)
 
 
-def test_rfftnd_autocorrelate1d():
+def test_rfftnd_autocorrelate1d() -> None:
     """Test rfft1d autocorrelate function."""
     shape = (256,)
     test = RNG.random(shape)
@@ -310,7 +325,7 @@ def test_rfftnd_autocorrelate1d():
     assert numpy.allclose(c, result)
 
 
-def test_rfftnd_autocorrelate2d():
+def test_rfftnd_autocorrelate2d() -> None:
     """Test rfft2d autocorrelate function."""
     shape = 256, 128
     test = RNG.random(shape)
@@ -372,7 +387,7 @@ def test_rfftnd_autocorrelate2d():
     assert numpy.allclose(c, result)
 
 
-def test_rfftnd_autocorrelate3d():
+def test_rfftnd_autocorrelate3d() -> None:
     """Test rfft3d autocorrelate function."""
     shape = 64, 256, 128
     test = RNG.random(shape)
@@ -434,7 +449,7 @@ def test_rfftnd_autocorrelate3d():
     assert numpy.allclose(c, result)
 
 
-def test_rfftnd_crosscorrelate1d():
+def test_rfftnd_crosscorrelate1d() -> None:
     """Test rfft1d crosscorrelate function."""
     shape = (256,)
     test = RNG.random(shape)
@@ -479,7 +494,7 @@ def test_rfftnd_crosscorrelate1d():
     assert numpy.allclose(c, result)
 
 
-def test_rfftnd_crosscorrelate2d():
+def test_rfftnd_crosscorrelate2d() -> None:
     """Test rfft2d crosscorrelate function."""
     shape = 256, 128
     test = RNG.random(shape)
@@ -542,7 +557,7 @@ def test_rfftnd_crosscorrelate2d():
     assert numpy.allclose(c, result)
 
 
-def test_rfftnd_crosscorrelate3d():
+def test_rfftnd_crosscorrelate3d() -> None:
     """Test rfft3d crosscorrelate function."""
     shape = 64, 256, 128
     test = RNG.random(shape)
@@ -621,7 +636,7 @@ def test_rfftnd_crosscorrelate3d():
     assert numpy.allclose(a, result)
 
 
-def test_rfftnd_huge3d():
+def test_rfftnd_huge3d() -> None:
     """Test rfft3d crosscorrelate with large data."""
     shape = 1024, 512, 1024
     a = RNG.random(shape)
@@ -631,7 +646,7 @@ def test_rfftnd_huge3d():
             fft.crosscorrelate(a, b, out=a)
 
 
-def test_rfftnd_shapes3d():
+def test_rfftnd_shapes3d() -> None:
     """Test rfft3d crosscorrelate with different shapes."""
     shape = 32, 32, 2**16
     a = RNG.random(shape)
@@ -647,7 +662,7 @@ def test_rfftnd_shapes3d():
             fft.autocorrelate(a, out=a)
 
 
-def test_rfftnd_threads():
+def test_rfftnd_threads() -> None:
     """Test rfft3d autocorrelate with threads."""
     from concurrent.futures import ThreadPoolExecutor
     from multiprocessing import cpu_count
@@ -657,7 +672,7 @@ def test_rfftnd_threads():
     shape = 256, 256, 256
     a = RNG.random(shape)
 
-    def function(a):
+    def function(a: NDArray[Any]) -> NDArray[Any]:
         result = numpy.empty_like(a)
         with rfftnd(a.shape, mode=0) as fft:
             fft.autocorrelate(a, out=result)
@@ -671,17 +686,18 @@ def test_rfftnd_threads():
         assert numpy.allclose(c, r)
 
 
-def test_rfftnd_simulation_channel():
+def test_rfftnd_simulation_channel() -> None:
     """Test rfft3d correlate with simulation data."""
-    data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
-    data.shape = -1, 64, 64
+    data = numpy.fromfile(
+        HERE / 'Simulation_Channel.bin', dtype=numpy.uint16
+    ).reshape((-1, 64, 64))
     tsize = 2 ** int(math.log2(data.shape[0]))
     data = data[:tsize]
     # data = numpy.moveaxis(data, 0, -1)
     a = data[:, 10:42, 10:42]
     b = data[:, 10:42, 10:42].copy()
-    c = numpy.empty(a.shape, 'float32')
-    d = numpy.empty(a.shape, 'float32')
+    c = numpy.empty(a.shape, numpy.float32)
+    d = numpy.empty(a.shape, numpy.float32)
     with timer('rfftnd_simulation_channel'):
         with rfftnd(a.shape, mode=API.AXIS0 | API.MODE_FCS) as fft:
             fft.crosscorrelate(a, b, out=c)
@@ -689,13 +705,14 @@ def test_rfftnd_simulation_channel():
     assert numpy.allclose(c, d)
 
 
-def test_yxt_ipcf():
+def test_yxt_ipcf() -> None:
     """Test yxt_ipcf function."""
-    data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
-    data.shape = -1, 64, 64  # txy
-    data = numpy.moveaxis(data, 0, -1)  # yxt
+    data = numpy.fromfile(
+        HERE / 'Simulation_Channel.bin', dtype=numpy.uint16
+    ).reshape((-1, 64, 64))
+    data = numpy.moveaxis(data, 0, -1)  # txy -> yxt
     data //= 2
-    data = data.astype('int16')
+    data = data.astype(numpy.int16)
 
     with timer('yxt_ipcf'):
         result, bins, points = yxt_ipcf(
@@ -717,30 +734,32 @@ def test_yxt_ipcf():
     # fmt: on
 
     known = numpy.fromfile(
-        HERE + 'Simulation_Channel.ipcf.bin', dtype='float32'
-    )
-    known.shape = result.shape
+        HERE / 'Simulation_Channel.ipcf.bin', dtype=numpy.float32
+    ).reshape(result.shape)
     assert_allclose(result, known, atol=1e-6)
 
 
-def test_yxt_apcf():
+def test_yxt_apcf() -> None:
     """Test yxt_apcf function."""
-    data = numpy.fromfile(HERE + 'Airy_Detectors.bin', dtype='uint16')
+    data = numpy.fromfile(HERE / 'Airy_Detectors.bin', dtype=numpy.uint16)
 
     # correct_bleaching needs 3D
-    data.shape = 1, 32, 10000000
+    data = data.reshape((1, 32, 10000000))
     with timer('yxt_correct_bleaching'):
         mean = yxt_correct_bleaching(data, smooth=0.99, nthreads=0)
-    known = numpy.fromfile(HERE + 'Airy_Detectors.mean.bin', dtype='float64')
-    known.shape = mean.shape
+    known: NDArray[Any] = numpy.fromfile(
+        HERE / 'Airy_Detectors.mean.bin', dtype=numpy.float64
+    )
+    known = known.reshape(mean.shape)
     assert_allclose(mean, known, atol=1e-6)
 
     # apcf needs 2D
-    data.shape = data.shape[1:]
+    data = data.reshape(data.shape[1:])
     with timer('yxt_apcf'):
         result, bins = yxt_apcf(data, nbins=256, smooth=0.7)
-    known = numpy.fromfile(HERE + 'Airy_Detectors.apcf.bin', dtype='float32')
-    known.shape = result.shape
+    known = numpy.fromfile(
+        HERE / 'Airy_Detectors.apcf.bin', dtype=numpy.float32
+    ).reshape(result.shape)
     assert_allclose(result, known, atol=1e-6)
     # fmt: off
     assert_array_equal(
@@ -770,11 +789,12 @@ def test_yxt_apcf():
     # fmt: on
 
 
-def test_yxt_lstics():
+def test_yxt_lstics() -> None:
     """Test yxt_lstics function."""
-    data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
-    data.shape = -1, 64, 64  # txy
-    data = numpy.moveaxis(data, 0, -1)  # yxt
+    data = numpy.fromfile(
+        HERE / 'Simulation_Channel.bin', dtype=numpy.uint16
+    ).reshape((-1, 64, 64))
+    data = numpy.moveaxis(data, 0, -1)  # txy -> yxt
 
     with timer('yxt_subtract_immobile'):
         yxt_subtract_immobile(data)
@@ -790,9 +810,8 @@ def test_yxt_lstics():
         )
 
     known = numpy.fromfile(
-        HERE + 'Simulation_Channel.lstics.bin', dtype='float32'
-    )
-    known.shape = result.shape
+        HERE / 'Simulation_Channel.lstics.bin', dtype=numpy.float32
+    ).reshape(result.shape)
     assert_allclose(result, known, atol=1e-6)
     assert_array_equal(
         bins,
@@ -832,11 +851,12 @@ def test_yxt_lstics():
     # fmt: on
 
 
-def test_yxt_imsd():
+def test_yxt_imsd() -> None:
     """Test yxt_imsd function."""
-    data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
-    data.shape = -1, 64, 64  # txy
-    data = numpy.moveaxis(data, 0, -1)  # yxt
+    data = numpy.fromfile(
+        HERE / 'Simulation_Channel.bin', dtype=numpy.uint16
+    ).reshape((-1, 64, 64))
+    data = numpy.moveaxis(data, 0, -1)  # txy -> yxt
 
     with timer('yxt_subtract_immobile'):
         yxt_subtract_immobile(data)
@@ -846,23 +866,25 @@ def test_yxt_imsd():
 
     result = numpy.moveaxis(result, -1, -3)  # SimFCS axes order
     known = numpy.fromfile(
-        HERE + 'Simulation_Channel.imsd.bin', dtype='float32'
-    )
-    known.shape = result.shape
+        HERE / 'Simulation_Channel.imsd.bin', dtype=numpy.float32
+    ).reshape(result.shape)
     assert_allclose(result, known, atol=1e-6)
 
 
-def test_yxt_subtract_immobile(dtype='int16', nthreads=0):
+def test_yxt_subtract_immobile(
+    dtype: DTypeLike = numpy.int16, nthreads: int = 0
+) -> None:
     """Test yxt_subtract_immobile function."""
-    data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
-    data.shape = -1, 64, 64  # txy
-    if dtype == 'int16':
+    data = numpy.fromfile(
+        HERE / 'Simulation_Channel.bin', dtype=numpy.uint16
+    ).reshape((-1, 64, 64))
+    if dtype == numpy.int16:
         data //= 2
         data = data.astype(dtype)
 
-    def subtract_immobile_np(a):
+    def subtract_immobile_np(a: NDArray[Any]) -> NDArray[Any]:
         dt = a.dtype
-        a = numpy.ascontiguousarray(a).astype('float64')
+        a = numpy.ascontiguousarray(a).astype(numpy.float64)
         im = numpy.mean(a, axis=2)
         im -= numpy.mean(im)
         a -= im[..., numpy.newaxis]
@@ -892,21 +914,27 @@ def test_yxt_subtract_immobile(dtype='int16', nthreads=0):
     assert numpy.allclose(corrected, corrected_np)
 
 
-def test_yxt_correct_bleaching(dtype='int16', smooth=0.99, nthreads=0):
+def test_yxt_correct_bleaching(
+    dtype: DTypeLike = numpy.int16, smooth: float = 0.99, nthreads: int = 0
+) -> None:
     """Test yxt_correct_bleaching function."""
-    # data = numpy.fromfile(HERE + 'Simulation_Channel.bin', dtype='uint16')
+    # data = numpy.fromfile(HERE/'Simulation_Channel.bin', dtype=numpy.uint16)
     # data.shape = -1, 64, 64  # txy
-    data = numpy.fromfile(HERE + 'bleach.bin', 'uint16').reshape((64, 64, -1))
+    data = numpy.fromfile(HERE / 'bleach.bin', numpy.uint16).reshape(
+        (64, 64, -1)
+    )
     data = numpy.moveaxis(data, -1, 0).copy()
-    if dtype == 'int16':
+    if dtype == numpy.int16:
         data //= 2
         data = data.astype(dtype)
 
-    def correct_bleaching_np(data, smooth=smooth):
+    def correct_bleaching_np(
+        data: NDArray[Any], smooth: float = smooth
+    ) -> tuple[NDArray[Any], NDArray[Any]]:
         f0 = smooth
         f1 = 1.0 - smooth
         dt = data.dtype
-        a = numpy.ascontiguousarray(data).astype('float64')
+        a = numpy.ascontiguousarray(data).astype(numpy.float64)
         mean = numpy.mean(a, axis=2)
         for i in range(1, a.shape[2]):
             a[..., i] = data[..., i] * f1 + a[..., i - 1] * f0
@@ -959,12 +987,11 @@ def test_yxt_correct_bleaching(dtype='int16', smooth=0.99, nthreads=0):
 
 
 @pytest.mark.xfail(reason='results depend on compiler version, MKL version')
-def test_ipcf_nlsp_1dpcf():
+def test_ipcf_nlsp_1dpcf() -> None:
     """Test ipcf_nlsp_1dpcf function."""
     ipcf = numpy.fromfile(
-        HERE + 'Simulation_Channel.ipcf.bin', dtype='float32'
-    )
-    ipcf.shape = 56, 56, 24, 30
+        HERE / 'Simulation_Channel.ipcf.bin', dtype=numpy.float32
+    ).reshape((56, 56, 24, 30))
 
     bins = logbins(8192, 32)
     times = bins2times(bins, frametime=0.01)
@@ -982,7 +1009,7 @@ def test_ipcf_nlsp_1dpcf():
     # fmt: on
 
     with timer('ipcf_nlsp_1dpcf'):
-        x, fx, status = ipcf_nlsp_1dpcf(
+        x, fx, _status = ipcf_nlsp_1dpcf(
             ipcf,
             times,
             distances,
@@ -996,29 +1023,29 @@ def test_ipcf_nlsp_1dpcf():
             nthreads=0,
         )
 
+    assert x is not None
+    assert fx is not None
     ipcf_x = numpy.fromfile(
-        HERE + 'Simulation_Channel.ipcf_x.bin', dtype='float32'
-    )
-    ipcf_x.shape = x.shape
+        HERE / 'Simulation_Channel.ipcf_x.bin', dtype=numpy.float32
+    ).reshape(x.shape)
     assert_allclose(x, ipcf_x)
 
     ipcf_fx = numpy.fromfile(
-        HERE + 'Simulation_Channel.ipcf_fx.bin', dtype='float32'
-    )
-    ipcf_fx.shape = fx.shape
+        HERE / 'Simulation_Channel.ipcf_fx.bin', dtype=numpy.float32
+    ).reshape(fx.shape)
     assert_allclose(fx[..., 1:-1], ipcf_fx[..., 1:-1])
 
-    ipcf_status = numpy.fromfile(
-        HERE + 'Simulation_Channel.ipcf_status.bin', dtype='float32'
-    )
-    ipcf_status.shape = status.shape
+    # ipcf_status = numpy.fromfile(
+    #     HERE / 'Simulation_Channel.ipcf_status.bin', dtype=numpy.float32
+    # ).reshape(status.shape)
     # assert_allclose(ipcf_status, status)
 
 
-def test_yxt_dft():
+def test_yxt_dft() -> None:
     """Test yxt_dft function."""
-    data = numpy.fromfile(HERE + 'LifetimeHistogram.bin', dtype='float32')
-    data.shape = 256, 256, 256
+    data = numpy.fromfile(
+        HERE / 'LifetimeHistogram.bin', dtype=numpy.float32
+    ).reshape((256, 256, 256))
 
     with timer('yxt_dft'):
         result = yxt_dft(numpy.moveaxis(data, 0, -1), samples=5)
@@ -1035,7 +1062,7 @@ def test_yxt_dft():
 
 
 @contextmanager
-def timer(message):
+def timer(message: str) -> Iterator[None]:
     """Context manager for timing execution speed of body."""
     print(message, end=' ')
     start = time.time()
@@ -1043,7 +1070,7 @@ def timer(message):
     print(f'took {1000 * (time.time() - start):1.0f} ms')
 
 
-def runall():
+def runall() -> None:
     """Run all tests."""
     import inspect
 
@@ -1106,7 +1133,3 @@ else:
         yxt_lstics,
         yxt_subtract_immobile,
     )
-
-
-# mypy: allow-untyped-defs, allow-untyped-calls
-# mypy: disable-error-code="attr-defined"
