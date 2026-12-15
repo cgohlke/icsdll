@@ -1,4 +1,7 @@
-// dllmain.cpp : Defines the entry point for the DLL application.
+/**
+ * @file dllmain.cpp
+ * @brief Entry point of the ICS DLL.
+ */
 
 #define WIN32_LEAN_AND_MEAN  // Exclude rarely-used stuff from Windows headers
 
@@ -8,6 +11,15 @@
 
 #include <windows.h>  // Windows Header Files
 
+/**
+ * @brief DLL entry point.
+ *
+ * Disables thread attach and detach notifications on process attach.
+ *
+ * @param[in] hModule Handle to DLL module.
+ * @param[in] ul_reason_for_call Reason for calling function.
+ * @return TRUE.
+ */
 BOOL APIENTRY
 DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID /*lpReserved*/)
 {
