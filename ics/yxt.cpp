@@ -1,12 +1,42 @@
-﻿/* yxt.cpp
+﻿/**
+ * @file yxt.cpp
+ * @brief Implementation of the yxt class and image series functions.
+ */
 
-Implementation of the yxt class for the ICS library.
-
+/*
 Copyright (c) 2016-2026, Christoph Gohlke
-This source code is distributed under the BSD 3-Clause license.
+All rights reserved.
 
-Refer to the header file 'ics.h' for documentation and license.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+
+/*
+Any code or documentation derived from this source or its documentation,
+including ports, translations, and reimplementations, whether produced by
+humans or AI, MUST retain the above copyright notice and the license text.
 */
 
 #include <omp.h>
@@ -18,27 +48,28 @@ Refer to the header file 'ics.h' for documentation and license.
 #include "ics.h"
 #include "ics.hpp"
 
-/** yxt class C++ API **/
+/* yxt class C++ API */
 
-/* Class constructor.
-
-Allocate 3D buffer for caching forward DFTs of specified size.
-The size * sizeof(double) should fit comfortably into available memory.
-
-Parameters
-----------
-
-size : ssize_t*
-    Pointer to three integers specifying the sizes in y, x, and t dimensions
-    of the data to be analyzed: [image length, image width, number time
-    points]. The number of time points is clipped to the next lower or equal
-    power of two.
-
-*/
+/**
+ * @brief Construct yxt instance.
+ *
+ * Allocate 3D buffer for caching time series or their forward DFTs.
+ * The buffer size * sizeof(double) should fit comfortably into available
+ * memory.
+ *
+ * @param[in] shape Sizes in y, x, and t dimensions of the data to be
+ *     analyzed: image length, image width, number of time points.
+ *     The number of time points must be >= 8 and is clipped to the next
+ *     lower or equal power of two.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 yxt::yxt(const ssize_t *shape)
 {
     a_ = NULL;
     b_ = NULL;
+    if (shape == NULL) {
+        throw ICS_VALUE_ERROR;
+    }
     ysize_ = shape[0];
     xsize_ = shape[1];
     tsize_ = shape[2];
@@ -68,7 +99,7 @@ yxt::yxt(const ssize_t *shape)
     }
 }
 
-/* Class destructor: release buffers and handles. */
+/** @brief Destruct yxt instance and release buffers. */
 yxt::~yxt()
 {
     if (a_ != NULL) {
@@ -81,7 +112,12 @@ yxt::~yxt()
     }
 }
 
-/* Access internal buffer a_ */
+/**
+ * @brief Return pointer to internal data buffer.
+ * @param[out] shape If not NULL, receives 3 sizes of the data region.
+ * @param[out] strides If not NULL, receives 3 byte strides of buffer.
+ * @return Pointer to internal buffer.
+ */
 double *
 yxt::yxt_get_buffer(ssize_t *shape, ssize_t *strides)
 {
@@ -98,56 +134,42 @@ yxt::yxt_get_buffer(ssize_t *shape, ssize_t *strides)
     return a_;
 }
 
-/* Calculate pair correlation functions for all pixels in image series.
-
-Parameters
-----------
-
-data : Ti*
-    Pointer to input 3D array.
-    If NULL, the internal buffer is reused.
-    Average along time axis should not be zero, i.e. do not subtract the mean.
-channel : Ti*
-    Pointer to input 3D array of second channel.
-    If not NULL, each pixel from this channel is cross correlated with
-    points from the data channel.
-strides : ssize_t*
-    Pointer to 3 integers defining the strides of the data and channel arrays
-    in y, x, and t dimensions.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-out : To*
-    Pointer to 4D output array of cross correlation carpets at each pixel.
-    The order of the axes is length, width, npoints, nbins.
-    For example, if `points` are circular coordinates, the `out` array must be
-    large enough to hold (length-2*radius)*(width-2*radius)*npoints*nbins
-    items of type To.
-outstrides : ssize_t*
-    Pointer to 4 integers defining the strides of the `out` array.
-    The last stride must be sizeof(To), i.e. the last axis is contiguous.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-points : ssize_t*
-    Pointer to array of (x, y) coordinates to cross-correlate at each pixel in
-    image. For example, this can be the (x, y) coordinates of a circle at
-    radius from origin.
-npoints : ssize_t
-    Half size of `points` array.
-bins : ssize_t*
-    Pointer to the output of logbins() used to bin cross correlation curves.
-    The last item should be half of the internal buffer shape[2].
-nbins : ssize_t
-    Size of `bins` array. Must be less or equal than half size of time axis.
-threshold : double
-    Mean intensity threshold for calculating cross correlation curves.
-filter : double
-    Factor to use for simple exponential smoothing of log-binned cross
-    correlation curves.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loops along the y axis.
-    Set to zero for OpenMP default.
-
-*/
+/**
+ * @brief Calculate pair correlation functions for all pixels in image series.
+ *
+ * @param[in] data Input 3D yxt array.
+ *     If NULL, the forward DFTs in the internal buffer are reused.
+ *     Average along time axis should not be zero, that is do not subtract
+ *     the mean.
+ * @param[in] channel Input 3D yxt array of second channel.
+ *     If not NULL, each pixel from this channel is cross correlated with
+ *     points from the data channel.
+ * @param[in] strides 3 byte strides of the data and channel arrays in
+ *     y, x, and t dimensions.
+ * @param[out] out 4D output array of cross correlation carpets at each
+ *     pixel. The order of the axes is length, width, npoints, nbins.
+ *     For example, if points are circular coordinates, out must hold
+ *     (length - 2 * radius) * (width - 2 * radius) * npoints * nbins items.
+ * @param[in] outstrides 4 byte strides of the out array.
+ *     The last stride must be sizeof(To), that is the last axis is
+ *     contiguous.
+ * @param[in] points Array of (x, y) coordinates to cross-correlate at each
+ *     pixel in image. For example, the (x, y) coordinates of a circle at
+ *     radius from origin.
+ * @param[in] npoints Number of (x, y) coordinates in points.
+ * @param[in] bins Output of logbins() used to bin cross correlation
+ *     curves. The last item must not exceed half the number of time points.
+ * @param[in] nbins Number of items in bins. Must be less or equal than
+ *     half the number of time points.
+ * @param[in] threshold Mean intensity threshold for calculating cross
+ *     correlation curves.
+ * @param[in] filter Factor for simple exponential smoothing of log-binned
+ *     cross correlation curves.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loops along the y axis. Set to zero for OpenMP default.
+ * @throws int ICS_VALUE_ERROR1 to ICS_VALUE_ERROR4, ICS_MEMORY_ERROR, or
+ *     MKL DFTI status.
+ */
 template <typename Ti, typename To>
 void
 yxt::ipcf(
@@ -207,6 +229,13 @@ yxt::ipcf(
             }
         }
     }
+    for (ssize_t i = 0; i < npoints; i++) {
+        // only use symmetry for unique, mutually symmetric pairs
+        const ssize_t j = points2[i];
+        if ((j < 0) || (j == i) || (points2[j] != i)) {
+            points2[i] = -1;
+        }
+    }
 
     // initialize MKL for 1D in-place DFT
     DFTI_DESCRIPTOR_HANDLE dfti_handle;
@@ -215,45 +244,51 @@ yxt::ipcf(
         &dfti_handle, DFTI_DOUBLE, DFTI_REAL, 1, (MKL_LONG)tsize_);
     if (status) {
         delete[] points2;
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(
         dfti_handle, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PLACEMENT, DFTI_INPLACE);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
-        throw status;
+        throw (int)status;
     }
     status = DftiCommitDescriptor(dfti_handle);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
         delete[] points2;
-        throw status;
+        throw (int)status;
     }
 
-    // disable MKL multi-threading to prevent oversubscription
-    const int mkl_threads = mkl_get_max_threads();
-    mkl_set_num_threads(1);
+    int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
     {
+        // disable MKL multi-threading to prevent oversubscription
+        mkl_single_thread mkl_guard;
+
         // allocate thread local buffers
         double *a =
             (double *)mkl_malloc(shape_[2] * sizeof(double), MKL_ALIGN);
         double *b =
-            (double *)mkl_malloc(shape_[2] * sizeof(double), MKL_ALIGN);
+            usechannel
+                ? (double *)mkl_malloc(shape_[2] * sizeof(double), MKL_ALIGN)
+                : NULL;
+        if ((a == NULL) || (usechannel && (b == NULL))) {
+            set_error(error, ICS_MEMORY_ERROR);
+        }
 
         if (data != NULL) {
             // copy forward DFT of input time series to buffer
@@ -278,9 +313,11 @@ yxt::ipcf(
         for (ssize_t y = 0; y < ymax - ymin; y++) {
             for (ssize_t x = 0; x < xmax - xmin; x++) {
                 for (ssize_t p = 0; p < npoints; p++) {
-                    To *pout = (To *)((char *)out + y * outstrides[0] +
-                                      x * outstrides[1] + p * outstrides[2]);
-                    pout[0] = 0.0;
+                    char *pout = (char *)out + y * outstrides[0] +
+                                 x * outstrides[1] + p * outstrides[2];
+                    for (ssize_t i = 0; i < nbins; i++) {
+                        *(To *)(pout + i * outstrides[3]) = (To)0.0;
+                    }
                 }
             }
         }
@@ -312,24 +349,29 @@ yxt::ipcf(
                 const double scale = 1.0 / origin[0];
                 // loop over points to cross correlate with origin
                 for (ssize_t p = 0; p < npoints; p++) {
+                    const ssize_t px = points[2 * p];
+                    const ssize_t py = points[2 * p + 1];
                     const double *point =
-                        a_ + (y + points[2 * p + 1]) * strides_[0] +
-                        (x + points[2 * p]) * strides_[1];
+                        a_ + (y + py) * strides_[0] + (x + px) * strides_[1];
                     if (point[0] <= threshold_size) {
+                        continue;
+                    }
+                    // the symmetric pair (point as origin, p2) is computed
+                    // once by the pixel that comes first in raster order
+                    const ssize_t p2 = usechannel ? -1 : points2[p];
+                    const ssize_t x2 = x + px;
+                    const ssize_t y2 = y + py;
+                    const bool symmetric = (p2 >= 0) && (x2 >= xmin) &&
+                                           (x2 < xmax) && (y2 >= ymin) &&
+                                           (y2 < ymax);
+                    if (symmetric && ((py < 0) || ((py == 0) && (px < 0)))) {
                         continue;
                     }
                     To *pout =
                         (To *)((char *)out + (y - ymin) * outstrides[0] +
                                (x - xmin) * outstrides[1] + p * outstrides[2]);
-                    if (pout[0] != 0.0) {
-                        continue;  // already calculated
-                    }
                     // multiply point's DFT by complex conjugate of origin's
                     // DFT and store in a
-                    // vmzMulByConj((int)(tsize_ / 2 + 1),
-                    // (MKL_Complex16*)point, (MKL_Complex16*)origin,
-                    // (MKL_Complex16*)a, VML_EP | VML_FTZDAZ_ON |
-                    // VML_ERRMODE_IGNORE);
                     complex_multiply(a, point, origin, tsize_ + 2);
                     // compute inverse DFT
                     DftiComputeBackward(dfti_handle, a);
@@ -346,19 +388,8 @@ yxt::ipcf(
                         filter,
                         true);
 
-                    // use symmetry?
-                    if (usechannel) {
+                    if (!symmetric) {
                         continue;
-                    }
-                    const ssize_t p2 = points2[p];
-                    if (p2 < 0) {
-                        continue;  // no symmetric point
-                    }
-                    const ssize_t x2 = x - points[2 * p2];
-                    const ssize_t y2 = y - points[2 * p2 + 1];
-                    if ((x2 < xmin) || (x2 >= xmax) || (y2 < ymin) ||
-                        (y2 >= ymax)) {
-                        continue;  // out of bounds
                     }
                     // reverse, average, normalize, and smooth second half of
                     // cross correlation curve
@@ -388,68 +419,54 @@ yxt::ipcf(
     }
 
     DftiFreeDescriptor(&dfti_handle);
-    mkl_set_num_threads(mkl_threads);
     delete[] points2;
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
-/* Calculate image mean square displacement functions for blocks in image
-series.
-
-Parameters
-----------
-
-data : Ti*
-    Pointer to input 3D array.
-    If NULL, the internal buffer is reused.
-    Averages along time axis should not be zero, i.e. do not subtract the mean.
-strides : ssize_t*
-    Pointer to 3 integers defining the strides of the data array in y, x, and
-    t dimensions.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-data1 : Ti*
-    Pointer to second input 3D array.
-    If not NULL, the two data arrays is cross-correlated.
-strides1 : ssize_t*
-    Pointer to 3 integers defining the strides of the data1 array in y, x, and
-    t dimensions.
-mask : Tm*
-    Pointer to a 2D array of integers.
-    If NULL, all blocks is analyzed.
-maskstrides : ssize_t*
-    Pointer to 2 integers defining the strides of the masks array in y and x
-    dimensions.
-maskmode : int32_t
-    Defines how mask is applied.
-    One of ICS_MASK_ANY, ICS_MASK_FIRST, ICS_MASK_CENTER, or ICS_MASK_ALL.
-    If ICS_MASK_CLEAR is set, sprites not calculated are zeroed.
-out : To*
-    Pointer to 5D output array of 3D correlation functions at each region.
-    The order of the axes is length, width, blocks length, blocks width, nbins.
-    Should be initialized since not all sprites might be calculated.
-outstrides : ssize_t*
-    Pointer to 5 integers defining the strides of the `out` array.
-block : ssize_t*
-    Pointer to four integers defining overlapping blocks to analyze:
-    length, width, delta y between blocks, delta x between blocks.
-bins : ssize_t*
-    Pointer to the output of logbins() used to bin cross correlation curves.
-    The last item should be half of the internal buffer shape[2].
-    If NULL, the first `nbins` planes from the cross correlation functions
-    are returned.
-nbins : ssize_t
-    Size of `bins` array. Must be less or equal than half size of the time
-    axis.
-filter : double
-    Factor to use for simple exponential smoothing of log-binned cross
-    correlation curves.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loops along the y axis.
-    Set to zero for OpenMP default.
-    For each thread, a rfft3d instance is allocated, requiring
-    (number time points)*(block length)*(block width)*sizeof(double) bytes.
-
-*/
+/**
+ * @brief Calculate image mean square displacement for blocks in image series.
+ *
+ * @param[in] data Input 3D yxt array.
+ *     If NULL, the internal buffer is reused.
+ *     Averages along time axis should not be zero, that is do not subtract
+ *     the mean.
+ * @param[in] strides 3 byte strides of the data array in y, x, and t
+ *     dimensions.
+ * @param[in] data1 Second input 3D yxt array.
+ *     If not NULL, the two data arrays are cross-correlated.
+ * @param[in] strides1 3 byte strides of the data1 array in y, x, and t
+ *     dimensions.
+ * @param[in] mask 2D array of integers. If NULL, all blocks are analyzed.
+ * @param[in] maskstrides 2 byte strides of the mask array in y and x
+ *     dimensions.
+ * @param[in] maskmode Defines how mask is applied. One of ICS_MASK_ANY,
+ *     ICS_MASK_FIRST, ICS_MASK_CENTER, or ICS_MASK_ALL.
+ *     If ICS_MASK_CLEAR is set, sprites not calculated are zeroed.
+ * @param[out] out 5D output array of 3D correlation functions at each
+ *     region. The order of the axes is length, width, block length,
+ *     block width, nbins. Should be initialized since not all sprites
+ *     might be calculated.
+ * @param[in] outstrides 5 byte strides of the out array.
+ * @param[in] block 4 integers defining overlapping blocks to analyze:
+ *     length, width, delta y between blocks, delta x between blocks.
+ *     Length and width must be powers of 2.
+ * @param[in] bins Output of logbins() used to bin cross correlation
+ *     curves. The last item must not exceed half the number of time points.
+ *     If NULL, the first nbins planes of the cross correlation functions
+ *     are returned.
+ * @param[in] nbins Number of items in bins. Must be less or equal than
+ *     half the number of time points.
+ * @param[in] filter Factor for simple exponential smoothing of log-binned
+ *     cross correlation curves.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loops along the y axis. Set to zero for OpenMP default.
+ *     For each thread, an rfft3d instance is allocated, requiring
+ *     (number time points) * (block length) * (block width) *
+ *     sizeof(double) bytes.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 template <typename Ti, typename Tm, typename To>
 void
 yxt::imsd(
@@ -469,6 +486,12 @@ yxt::imsd(
     const int nthreads)
 {
     if ((out == NULL) || (outstrides == NULL) || (block == NULL)) {
+        throw ICS_VALUE_ERROR;
+    }
+
+    if (((data != NULL) && (strides == NULL)) ||
+        ((data1 != NULL) && (data1 != data) && (strides1 == NULL)) ||
+        ((mask != NULL) && (maskstrides == NULL))) {
         throw ICS_VALUE_ERROR;
     }
 
@@ -511,12 +534,13 @@ yxt::imsd(
         }
     }
 
-    // disable MKL multi-threading to prevent oversubscription
-    const int mkl_threads = mkl_get_max_threads();
-    mkl_set_num_threads(1);
+    int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
     {
+        // disable MKL multi-threading to prevent oversubscription
+        mkl_single_thread mkl_guard;
+
         // thread-local fft class
         rfft3d *worker;
         try {
@@ -526,8 +550,13 @@ yxt::imsd(
                 tsize_,
                 ICS_AXIS2 | ICS_MODE_FCS | (usechannel ? ICS_MODE_CC : 0));
         }
+        catch (const int e) {
+            worker = NULL;
+            set_error(error, e);
+        }
         catch (...) {
             worker = NULL;
+            set_error(error, ICS_MEMORY_ERROR);
         }
 
         if (data != NULL) {
@@ -585,15 +614,23 @@ yxt::imsd(
                     To *pout =
                         (To *)((char *)out + (y / block[2]) * outstrides[0] +
                                (x / block[3]) * outstrides[1]);
-                    worker->imsd(
-                        a,
-                        b,
-                        strides_,
-                        pout,
-                        outstrides + 2,
-                        bins_use,
-                        nbins,
-                        filter);
+                    try {
+                        worker->imsd(
+                            a,
+                            b,
+                            strides_,
+                            pout,
+                            outstrides + 2,
+                            bins_use,
+                            nbins,
+                            filter);
+                    }
+                    catch (const int e) {
+                        set_error(error, e);
+                    }
+                    catch (...) {
+                        set_error(error, ICS_ERROR);
+                    }
                 }
                 else if (maskmode & ICS_MASK_CLEAR) {
                     const char *pout = (char *)out +
@@ -616,78 +653,62 @@ yxt::imsd(
             delete worker;
     }
 
-    mkl_set_num_threads(mkl_threads);
     if (bins_ != NULL) {
         free(bins_);
     }
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
-/* Calculate line STICS functions for blocks in image series.
-
-Parameters
-----------
-
-data : Ti*
-    Pointer to input 3D array.
-    If NULL, the internal buffer is reused.
-    Averages along time axis should not be zero, i.e. do not subtract the mean.
-strides : ssize_t*
-    Pointer to 3 integers defining the strides of the data array in y, x, and t
-    dimensions.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-data1 : Ti*
-    Pointer to second input 3D array.
-    If not NULL, the two data arrays is cross-correlated.
-strides1 : ssize_t*
-    Pointer to 3 integers defining the strides of the data1 array in y, x, and
-    t dimensions.
-mask : Tm*
-    Pointer to a 2D array of integers.
-    If NULL, all blocks is analyzed.
-maskstrides : ssize_t*
-    Pointer to 2 integers defining the strides of the masks array in y and x
-    dimensions.
-maskmode : int32_t
-    Defines how mask is applied.
-    One of ICS_MASK_ANY, ICS_MASK_FIRST, ICS_MASK_CENTER, or ICS_MASK_ALL.
-    If ICS_MASK_CLEAR is set, sprites not calculated are zeroed.
-out : To*
-    Pointer to 5D output array of 2D correlation functions at each region.
-    The order of the axes is length, width, number of lines, line length,
-    nbins. Should be initialized since not all sprites might be calculated.
-outstrides : ssize_t*
-    Pointer to 5 integers defining the strides of the `out` array.
-lines : ssize_t*
-    Pointer to contiguous 3D array of coordinates defining the lines to
-    analyze. The order of dimensions is: number of lines, line length, 2.
-linesshape : ssize_t*
-    Pointer to 3 integers defining the shape of the 3D lines array: number of
-    lines, line length, 2. Line length must be a power of two.
-blocks : ssize_t*
-    Pointer to four integers defining overlapping blocks to analyze:
-    length, width, delta y between blocks, delta x between blocks.
-    Lines, centered at (length/2, width/2) must fit into blocks.
-    If NULL, block size is determened from the line coordinates and
-    advancements is 1 pixel.
-bins : ssize_t*
-    Pointer to the output of logbins() used to bin cross correlation curves.
-    The last item should be half of the internal buffer shape[2].
-    If NULL, the first `nbins` samples from the cross correlation functions
-    are returned.
-nbins : ssize_t
-    Size of `bins` array. Must be less or equal than half size of the time
-    axis.
-filter : double
-    Factor to use for simple exponential smoothing of log-binned cross
-    correlation curves.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loops along the y axis.
-    Set to zero for OpenMP default.
-    For each thread, a rfft2d instance is allocated, requiring
-    (number time points)*(line length)*sizeof(double) bytes.
-
-*/
+/**
+ * @brief Calculate line STICS functions for blocks in image series.
+ *
+ * @param[in] data Input 3D yxt array.
+ *     If NULL, the internal buffer is reused.
+ *     Averages along time axis should not be zero, that is do not subtract
+ *     the mean.
+ * @param[in] strides 3 byte strides of the data array in y, x, and t
+ *     dimensions.
+ * @param[in] data1 Second input 3D yxt array.
+ *     If not NULL, the two data arrays are cross-correlated.
+ * @param[in] strides1 3 byte strides of the data1 array in y, x, and t
+ *     dimensions.
+ * @param[in] mask 2D array of integers. If NULL, all blocks are analyzed.
+ * @param[in] maskstrides 2 byte strides of the mask array in y and x
+ *     dimensions.
+ * @param[in] maskmode Defines how mask is applied. One of ICS_MASK_ANY,
+ *     ICS_MASK_FIRST, ICS_MASK_CENTER, or ICS_MASK_ALL.
+ *     If ICS_MASK_CLEAR is set, sprites not calculated are zeroed.
+ * @param[out] out 5D output array of 2D correlation functions at each
+ *     region. The order of the axes is length, width, number of lines,
+ *     line length, nbins. Should be initialized since not all sprites
+ *     might be calculated.
+ * @param[in] outstrides 5 byte strides of the out array.
+ * @param[in] lines Contiguous 3D array of coordinates defining the lines
+ *     to analyze. The order of dimensions is number of lines, line length,
+ *     2 (x, y).
+ * @param[in] linesshape 3 integers defining the shape of the lines array:
+ *     number of lines, line length, 2. Line length must be a power of two.
+ * @param[in] blocks 4 integers defining overlapping blocks to analyze:
+ *     length, width, delta y between blocks, delta x between blocks.
+ *     Lines, centered at (length / 2, width / 2), must fit into blocks.
+ *     If NULL, block size is determined from the line coordinates and
+ *     blocks advance by 1 pixel.
+ * @param[in] bins Output of logbins() used to bin cross correlation
+ *     curves. The last item must not exceed half the number of time points.
+ *     If NULL, the first nbins samples of the cross correlation functions
+ *     are returned.
+ * @param[in] nbins Number of items in bins. Must be less or equal than
+ *     half the number of time points.
+ * @param[in] filter Factor for simple exponential smoothing of log-binned
+ *     cross correlation curves.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loops along the y axis. Set to zero for OpenMP default.
+ *     For each thread, an rfft2d instance is allocated, requiring
+ *     (number time points) * (line length) * sizeof(double) bytes.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 template <typename Ti, typename Tm, typename To>
 void
 yxt::lstics(
@@ -713,6 +734,12 @@ yxt::lstics(
         throw ICS_VALUE_ERROR;
     }
 
+    if (((data != NULL) && (strides == NULL)) ||
+        ((data1 != NULL) && (data1 != data) && (strides1 == NULL)) ||
+        ((mask != NULL) && (maskstrides == NULL))) {
+        throw ICS_VALUE_ERROR;
+    }
+
     const ssize_t nlines = linesshape[0];
     const ssize_t linelength = linesshape[1];
 
@@ -722,13 +749,15 @@ yxt::lstics(
         throw ICS_VALUE_ERROR;
     }
 
+    // lines are (x, y) coordinates: mm = xmin, xmax, ymin, ymax
     ssize_t *mm = new ssize_t[4];
     minmax(nlines * linelength, 2, lines, mm);
 
     ssize_t *block = new ssize_t[4];
     if (blocks == NULL) {
-        block[0] = mm[1] - mm[0];
-        block[1] = mm[3] - mm[2];
+        // smallest block containing lines centered at block / 2
+        block[0] = 2 * std::max(-mm[2], mm[3] + 1);
+        block[1] = 2 * std::max(-mm[0], mm[1] + 1);
         block[2] = 1;
         block[3] = 1;
     }
@@ -742,10 +771,10 @@ yxt::lstics(
     if ((block[0] < 1) || (block[0] > ysize_) || (block[1] < 1) ||
         (block[1] > xsize_) || (block[2] < 1) || (block[2] > block[0]) ||
         (block[3] < 1) || (block[3] > block[1]) ||
-        (block[0] / 2 + mm[0] < 0) || (block[0] / 2 + mm[0] >= block[0]) ||
-        (block[0] / 2 + mm[1] < 0) || (block[0] / 2 + mm[1] >= block[0]) ||
-        (block[1] / 2 + mm[2] < 0) || (block[1] / 2 + mm[2] >= block[1]) ||
-        (block[1] / 2 + mm[3] < 0) || (block[1] / 2 + mm[3] >= block[1])) {
+        (block[0] / 2 + mm[2] < 0) || (block[0] / 2 + mm[2] >= block[0]) ||
+        (block[0] / 2 + mm[3] < 0) || (block[0] / 2 + mm[3] >= block[0]) ||
+        (block[1] / 2 + mm[0] < 0) || (block[1] / 2 + mm[0] >= block[1]) ||
+        (block[1] / 2 + mm[1] < 0) || (block[1] / 2 + mm[1] >= block[1])) {
         delete[] mm;
         delete[] block;
         throw ICS_VALUE_ERROR;
@@ -789,12 +818,13 @@ yxt::lstics(
         }
     }
 
-    // disable MKL multi-threading to prevent oversubscription
-    const int mkl_threads = mkl_get_max_threads();
-    mkl_set_num_threads(1);
+    int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
     {
+        // disable MKL multi-threading to prevent oversubscription
+        mkl_single_thread mkl_guard;
+
         // thread-local fft class
         rfft2d *worker;
         try {
@@ -803,8 +833,13 @@ yxt::lstics(
                 tsize_,
                 ICS_AXIS1 | ICS_MODE_FCS | (usechannel ? ICS_MODE_CC : 0));
         }
+        catch (const int e) {
+            worker = NULL;
+            set_error(error, e);
+        }
         catch (...) {
             worker = NULL;
+            set_error(error, ICS_MEMORY_ERROR);
         }
 
         if (data != NULL) {
@@ -866,16 +901,24 @@ yxt::lstics(
                                           (y / block[2]) * outstrides[0] +
                                           (x / block[3]) * outstrides[1] +
                                           i * outstrides[2]);
-                        worker->lstics(
-                            a,
-                            b,
-                            strides_,
-                            pout,
-                            outstrides + 3,
-                            pline,
-                            bins_use,
-                            nbins,
-                            filter);
+                        try {
+                            worker->lstics(
+                                a,
+                                b,
+                                strides_,
+                                pout,
+                                outstrides + 3,
+                                pline,
+                                bins_use,
+                                nbins,
+                                filter);
+                        }
+                        catch (const int e) {
+                            set_error(error, e);
+                        }
+                        catch (...) {
+                            set_error(error, ICS_ERROR);
+                        }
                         pline += linelength + linelength;
                     }
                 }
@@ -900,52 +943,43 @@ yxt::lstics(
             delete worker;
     }
 
-    mkl_set_num_threads(mkl_threads);
     if (bins_ != NULL) {
         free(bins_);
     }
     delete[] block;
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
-/* Calculate all pair correlation functions for Airy disc.
-
-Parameters
-----------
-
-data : Ti*
-    Pointer to input 2D array.
-    If NULL, the internal buffer is reused.
-    Averages along time axis should not be zero, i.e. do not subtract the mean.
-strides : ssize_t*
-    Pointer to 2 integers defining the strides of the data array in Airy
-    detectors and t dimensions.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-out : To*
-    Pointer to 3D output array of correlation functions.
-    The order of the axes is: airy detectors, airy detectors (-1 if autocorr
-    is False), nbins.
-    Should be initialized since not all sprites might be calculated.
-outstrides : ssize_t*
-    Pointer to 3 integers defining the strides of the `out` array.
-bins : ssize_t*
-    Pointer to the output of logbins() used to bin cross correlation curves.
-    The last item should be half of the internal buffer shape[2].
-    If NULL, the first `nbins` samples from the cross correlation functions
-    are returned.
-nbins : ssize_t
-    Size of `bins` array. Must be less or equal than half size of the time
-    axis.
-autocorr : int (bool)
-    If True, also calculate autocorrelation functions.
-filter : double
-    Factor to use for simple exponential smoothing of log-binned cross
-    correlation curves.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loops.
-    Set to zero for OpenMP default.
-
-*/
+/**
+ * @brief Calculate all pair correlation functions for Airy detector.
+ *
+ * Uses the x dimension of the yxt instance as the number of detectors.
+ *
+ * @param[in] data Input 2D array of shape (detectors, time points).
+ *     If NULL, the forward DFTs in the internal buffer are reused.
+ *     Averages along time axis should not be zero, that is do not subtract
+ *     the mean.
+ * @param[in] strides 2 byte strides of the data array in detector and t
+ *     dimensions.
+ * @param[out] out 3D output array of correlation functions.
+ *     The order of the axes is detectors, detectors (-1 if autocorr is
+ *     false), nbins. Should be initialized since not all functions might
+ *     be calculated.
+ * @param[in] outstrides 3 byte strides of the out array.
+ * @param[in] bins Output of logbins() used to bin cross correlation
+ *     curves. The last item must not exceed half the number of time points.
+ * @param[in] nbins Number of items in bins. Must be less or equal than
+ *     half the number of time points.
+ * @param[in] autocorr If ICS_TRUE, also calculate autocorrelation
+ *     functions.
+ * @param[in] filter Factor for simple exponential smoothing of log-binned
+ *     cross correlation curves.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loops. Set to zero for OpenMP default.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 template <typename Ti, typename To>
 void
 yxt::apcf(
@@ -959,7 +993,7 @@ yxt::apcf(
     const double filter,
     const int nthreads)
 {
-    if ((data == NULL) || (strides == NULL) || (out == NULL) ||
+    if (((data != NULL) && (strides == NULL)) || (out == NULL) ||
         (outstrides == NULL)) {
         throw ICS_VALUE_ERROR;
     }
@@ -974,40 +1008,44 @@ yxt::apcf(
     status = DftiCreateDescriptor(
         &dfti_handle, DFTI_DOUBLE, DFTI_REAL, 1, (MKL_LONG)tsize_);
     if (status)
-        throw status;
+        throw (int)status;
     status = DftiSetValue(
         dfti_handle, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PLACEMENT, DFTI_INPLACE);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
     status = DftiCommitDescriptor(dfti_handle);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
 
-    // disable MKL multi-threading to prevent oversubscription
-    const int mkl_threads = mkl_get_max_threads();
-    mkl_set_num_threads(1);
-
     const ssize_t xcorr = (autocorr == ICS_FALSE) ? 1 : 0;
+    const ssize_t ncombinations = triangular_number(xsize_, autocorr);
+    int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
     {
+        // disable MKL multi-threading to prevent oversubscription
+        mkl_single_thread mkl_guard;
+
         // allocate thread local buffers
         double *a =
             (double *)mkl_malloc(shape_[2] * sizeof(double), MKL_ALIGN);
+        if (a == NULL) {
+            set_error(error, ICS_MEMORY_ERROR);
+        }
 
         if (data != NULL) {
             // copy forward DFT of input time series to buffer
@@ -1023,23 +1061,22 @@ yxt::apcf(
             }
         }
 
-        // initialize output
-        // ...
-
         // loop over combinations of detectors in airy disk
 #pragma omp for
-        for (ssize_t i = 0; i < triangular_number(xsize_, autocorr); i++) {
+        for (ssize_t i = 0; i < ncombinations; i++) {
             if (a == NULL)
                 continue;
 
             ssize_t i0, i1;  // indices of detectors
             triangular_number_coordinates(xsize_, i, &i0, &i1, autocorr);
-            // printf("%ti, %ti, %ti\n", i, i0, i1);
 
             To *pout = (To *)((char *)out + i0 * outstrides[0] +
                               (i1 - xcorr) * outstrides[1]);
             const double *p0 = a_ + (i0 * strides_[1]);
             const double *p1 = a_ + (i1 * strides_[1]);
+            if ((p0[0] == 0.0) || (p1[0] == 0.0)) {
+                continue;  // undefined for zero intensity
+            }
             const double scale = 1.0 / (p0[0] * p1[0]);
 
             // multiply detector0 DFT by complex conjugate of detector1 DFT and
@@ -1085,10 +1122,25 @@ yxt::apcf(
     }
 
     DftiFreeDescriptor(&dfti_handle);
-    mkl_set_num_threads(mkl_threads);
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
-/* In-place subtract image average and add total average */
+/**
+ * @brief Subtract immobile fraction from image series in-place.
+ *
+ * Subtract the average image along the time axis from each frame and add
+ * the total average intensity. Results are clamped to the integer range.
+ *
+ * @param[in,out] data 3D yxt array of integers.
+ * @param[in] shape 3 sizes of the data array in y, x, and t dimensions.
+ * @param[in] strides 3 byte strides of the data array in y, x, and t
+ *     dimensions.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loops. Set to zero for OpenMP default.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 template <typename T>
 void
 yxt_subtract_immobile(
@@ -1120,6 +1172,7 @@ yxt_subtract_immobile(
 
     if ((strides0 < strides2) && (strides1 < strides2)) {
         // common case of tyx series
+        int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
         {
@@ -1130,6 +1183,9 @@ yxt_subtract_immobile(
                 for (ssize_t i = 0; i < sizeyx; i++) {
                     sumyx_[i] = 0;
                 }
+            }
+            else {
+                set_error(error, ICS_MEMORY_ERROR);
             }
 
             // sum intensities
@@ -1161,47 +1217,52 @@ yxt_subtract_immobile(
             }
 #pragma omp barrier
 
-            // average image in single thread; threading overhead?
+            // error is shared and only read after barrier
+            if (error == ICS_OK) {
+                // average image in single thread
 #pragma omp single
-            {
-                if ((sumyxt < 9007199254740992L) &&
-                    (sumyxt > -9007199254740992L)) {
-                    // use double precision for integers less than 2^53 bits
-                    const double sumd =
-                        (double)sumyxt / (double)(sizeyx * sizet);
-                    // #pragma omp for
-                    for (ssize_t i = 0; i < sizeyx; i++) {
-                        const double d =
-                            sumd - (double)sumyx[i] / (double)sizet;
-                        sumyx[i] = static_cast<int64_t>(std::round(d));
+                {
+                    if ((sumyxt < 9007199254740992L) &&
+                        (sumyxt > -9007199254740992L)) {
+                        // use double precision for integers less than 2^53
+                        const double sumd =
+                            (double)sumyxt / (double)(sizeyx * sizet);
+                        for (ssize_t i = 0; i < sizeyx; i++) {
+                            const double d =
+                                sumd - (double)sumyx[i] / (double)sizet;
+                            sumyx[i] = static_cast<int64_t>(std::round(d));
+                        }
+                    }
+                    else {
+                        // use integer division for large integers
+                        const int64_t sumd = sumyxt / (sizeyx * sizet);
+                        for (ssize_t i = 0; i < sizeyx; i++) {
+                            sumyx[i] = sumd - sumyx[i] / sizet;
+                        }
                     }
                 }
-                else {
-                    // use integer division for large integers
-                    const int64_t sumd = sumyxt / (sizeyx * sizet);
-                    // #pragma omp for
-                    for (ssize_t i = 0; i < sizeyx; i++) {
-                        sumyx[i] = sumd - sumyx[i] / sizet;
-                    }
-                }
-            }
 
-            // subtract average image
+                // subtract average image
 #pragma omp for
-            for (ssize_t t = 0; t < sizet; t++) {
-                int64_t *ps = sumyx;
-                char *py = (char *)data + t * strides2;
-                for (ssize_t y = 0; y < sizey; y++) {
-                    char *px = py + y * strides0;
-                    for (ssize_t x = 0; x < sizex; x++) {
-                        add_int((T *)px, *ps++);
-                        px += strides1;
+                for (ssize_t t = 0; t < sizet; t++) {
+                    int64_t *ps = sumyx;
+                    char *py = (char *)data + t * strides2;
+                    for (ssize_t y = 0; y < sizey; y++) {
+                        char *px = py + y * strides0;
+                        for (ssize_t x = 0; x < sizex; x++) {
+                            add_int((T *)px, *ps++);
+                            px += strides1;
+                        }
                     }
                 }
             }
 
             if (sumyx_ != NULL)
                 mkl_free(sumyx_);
+        }
+        if (error != ICS_OK) {
+            mkl_free(sumyx);
+            throw error;
         }
     }
     else {
@@ -1273,38 +1334,26 @@ yxt_subtract_immobile(
     mkl_free(sumyx);
 }
 
-/* In-place subtract smoothed time series, equalizate variance, and add
-average.
-
-Depending on filter size, samples at the beginning and end of the time series
-should be discarded.
-
-Parameters
-----------
-
-data : Ti*
-    Pointer to input 3D array.
-    If NULL, the internal buffer is reused.
-shape : ssize_t*
-    Pointer to 3 integers defining the size of the data array in y, x, and t
-    dimensions.
-strides : ssize_t*
-    Pointer to 3 integers defining the strides of the data array in y, x, and
-    t dimensions.
-    Strides are the number of bytes required in each dimension to advance from
-    one item to the next within the dimension.
-mean : double*
-    Pointer to 2D output array of mean intensities along time axis.
-    Must be large enough to hold shape[0] * shape[1] * sizeof(double).
-meanstrides : ssize_t*
-    Pointer to 2 integers defining the strides of the `mean` array.
-filter : double
-    Factor to use for smoothing of time axis.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loop over yx dimensions.
-    Set to zero for OpenMP default.
-
-*/
+/**
+ * @brief Correct photobleaching of image series in-place.
+ *
+ * Subtract smoothed time series, equalize variance, and add average.
+ * Depending on filter size, samples at the beginning and end of the time
+ * series should be discarded.
+ *
+ * @param[in,out] data 3D yxt array of integers.
+ * @param[in] shape 3 sizes of the data array in y, x, and t dimensions.
+ * @param[in] strides 3 byte strides of the data array in y, x, and t
+ *     dimensions.
+ * @param[out] mean 2D output array of mean intensities along time axis.
+ *     Must hold shape[0] * shape[1] doubles. May be NULL.
+ * @param[in] meanstrides 2 byte strides of the mean array.
+ * @param[in] filter Factor for exponential smoothing of time axis.
+ *     Nothing is done unless 0 < filter < 1.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loop over yx dimensions. Set to zero for OpenMP default.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 template <typename T>
 void
 yxt_correct_bleaching(
@@ -1330,15 +1379,15 @@ yxt_correct_bleaching(
     const ssize_t sizet = shape[2];
     const ssize_t stridet = strides[2];
     const double filter1 = 1.0 - filter;
+    int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
     {
         // thread local buffer
         double *a = (double *)mkl_malloc(sizet * sizeof(double), MKL_ALIGN);
-
-        // #pragma omp for collapse(2)
-        // for (ssize_t y = 0; y < sizey; y++) {
-        //       for (ssize_t x = 0; x < sizex; x++) {
+        if (a == NULL) {
+            set_error(error, ICS_MEMORY_ERROR);
+        }
 
 #pragma omp for
         for (ssize_t yx = 0; yx < sizey * sizex; yx++) {
@@ -1382,44 +1431,33 @@ yxt_correct_bleaching(
         if (a != NULL)
             mkl_free(a);
     }
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
-/* Calculate 1D DFTs along last dimension of image of time series.
-
-Parameters
-----------
-
-data : Ti*
-    Pointer to input 3D array (yxt). The DFT is computed for each pixel over
-    the last dimension.
-shape : ssize_t*
-    Pointer to 3 integers defining the size of the data array in y, x, and t
-    dimensions.
-    shape[2] must be a power of 2.
-strides : ssize_t*
-    Pointer to 3 integers defining the strides of the data array in y, x, and
-    t dimensions.
-    Strides are the number of bytes required in each dimension to advance from
-    one item
-    to the next within the dimension.
-out : To*
-    Pointer to 3D output array of summed intensities and real & imaginary
-    fourier samples for each pixel.
-    The returned values are Fdc, F1real, F1imag, F2real, F2imag, etc.
-    Must be large enough to hold
-    outshape[0] * outshape[1] * outshape[2] * sizeof(To).
-outshape : ssize_t*
-    Pointer to 3 integers defining the size of the output array in y, x, and
-    "fourier" dimensions.
-    outshape[0] and outshape[1] must be same as shape[0] and shape[1].
-    outshape[2] determines the number of values returned from the DFT.
-outstrides : ssize_t*
-    Pointer to 3 integers defining the strides of the `out` array.
-nthreads : int
-    Number of OpenMP threads to use for parallelizing loop over yx dimensions.
-    Set to zero for OpenMP default.
-
-*/
+/**
+ * @brief Calculate 1D DFTs along last dimension of image of time series.
+ *
+ * @param[in] data Input 3D yxt array. The DFT is computed for each pixel
+ *     over the last dimension.
+ * @param[in] shape 3 sizes of the data array in y, x, and t dimensions.
+ *     shape[2] must be a power of 2.
+ * @param[in] strides 3 byte strides of the data array in y, x, and t
+ *     dimensions.
+ * @param[out] out 3D output array of summed intensities and real and
+ *     imaginary Fourier samples for each pixel.
+ *     The returned values are Fdc, F1real, F1imag, F2real, F2imag, etc.
+ *     Must hold outshape[0] * outshape[1] * outshape[2] items.
+ * @param[in] outshape 3 sizes of the output array in y, x, and Fourier
+ *     dimensions. outshape[0] and outshape[1] must equal shape[0] and
+ *     shape[1]. outshape[2] determines the number of values returned from
+ *     the DFT and must not exceed shape[2] + 1.
+ * @param[in] outstrides 3 byte strides of the out array.
+ * @param[in] nthreads Number of OpenMP threads to use for parallelizing
+ *     loop over yx dimensions. Set to zero for OpenMP default.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 template <typename Ti, typename To>
 void
 yxt_dft(
@@ -1461,38 +1499,42 @@ yxt_dft(
     status = DftiCreateDescriptor(
         &dfti_handle, DFTI_DOUBLE, DFTI_REAL, 1, (MKL_LONG)sizet);
     if (status)
-        throw status;
+        throw (int)status;
     status = DftiSetValue(
         dfti_handle, DFTI_CONJUGATE_EVEN_STORAGE, DFTI_COMPLEX_COMPLEX);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
     status = DftiSetValue(dfti_handle, DFTI_PLACEMENT, DFTI_INPLACE);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
     status = DftiCommitDescriptor(dfti_handle);
     if (status) {
         DftiFreeDescriptor(&dfti_handle);
-        throw status;
+        throw (int)status;
     }
 
-    // disable MKL multi-threading to prevent oversubscription
-    const int mkl_threads = mkl_get_max_threads();
-    mkl_set_num_threads(1);
+    int error = ICS_OK;
 
 #pragma omp parallel num_threads(nthreads)
     {
-        // allocate thread local buffers
+        // disable MKL multi-threading to prevent oversubscription
+        mkl_single_thread mkl_guard;
+
+        // allocate thread local buffer for in-place CCE format DFT
         double *a = (double *)mkl_malloc(
-            sizet * sizeof(double) + MKL_ALIGN_D, MKL_ALIGN);
+            (sizet + MKL_ALIGN_D) * sizeof(double), MKL_ALIGN);
+        if (a == NULL) {
+            set_error(error, ICS_MEMORY_ERROR);
+        }
 
 #pragma omp for
         for (ssize_t y = 0; y < sizey; y++) {
@@ -1506,9 +1548,7 @@ yxt_dft(
                     ptr += strides[2];
                 }
                 DftiComputeForward(dfti_handle, a);
-                // copy requested number of values to output
-                // a[] has sizet+MKL_ALIGN_D/sizeof(double) elements;
-                // sizef <= sizet+1, so a[sizef] is within bounds
+                // copy DC and requested number of real, imag values
                 ptr = (char *)out + y * outstrides[0] + x * outstrides[1];
                 *(To *)ptr = (To)a[0];
                 for (ssize_t t = 2; t < sizef + 1; t++) {
@@ -1524,10 +1564,12 @@ yxt_dft(
     }
 
     DftiFreeDescriptor(&dfti_handle);
-    mkl_set_num_threads(mkl_threads);
+    if (error != ICS_OK) {
+        throw error;
+    }
 }
 
-/** yxt class C API **/
+/* yxt class C API */
 
 yxt_handle
 yxt_new(const ssize_t *shape)
@@ -1554,6 +1596,9 @@ yxt_del(yxt_handle handle)
 double *
 yxt_get_buffer(yxt_handle handle, ssize_t *shape, ssize_t *strides)
 {
+    if (handle == NULL) {
+        return NULL;
+    }
     return reinterpret_cast<yxt_handle>(handle)->yxt_get_buffer(
         shape, strides);
 }
@@ -1574,6 +1619,8 @@ yxt_get_buffer(yxt_handle handle, ssize_t *shape, ssize_t *strides)
         double filter,                                   \
         int nthreads)                                    \
     {                                                    \
+        if (handle == NULL)                              \
+            return ICS_VALUE_ERROR;                      \
         try {                                            \
             reinterpret_cast<yxt_handle>(handle)->ipcf(  \
                 data,                                    \
@@ -1609,6 +1656,7 @@ YXT_IPCF(yxt_ipcf_id, int, double)
 YXT_IPCF(yxt_ipcf_hd, int16_t, double)
 YXT_IPCF(yxt_ipcf_Hd, uint16_t, double)
 
+#ifdef ICS_SIMFCS
 // Compatibility for SimFCS. Deprecated. Note 'float filter'.
 int
 yxt_crosscorrelate_hf(
@@ -1626,6 +1674,9 @@ yxt_crosscorrelate_hf(
     float filter,
     int nthreads)
 {
+    if (handle == NULL) {
+        return ICS_VALUE_ERROR;
+    }
     try {
         reinterpret_cast<yxt_handle>(handle)->ipcf(
             data,
@@ -1649,6 +1700,7 @@ yxt_crosscorrelate_hf(
     }
     return ICS_OK;
 }
+#endif
 
 #define YXT_IMSD(function_name, input_type, output_type) \
     int function_name(                                   \
@@ -1668,6 +1720,8 @@ yxt_crosscorrelate_hf(
         double filter,                                   \
         int nthreads)                                    \
     {                                                    \
+        if (handle == NULL)                              \
+            return ICS_VALUE_ERROR;                      \
         try {                                            \
             reinterpret_cast<yxt_handle>(handle)->imsd(  \
                 data,                                    \
@@ -1725,6 +1779,8 @@ YXT_IMSD(yxt_imsd_Hd, uint16_t, double)
         double filter,                                     \
         int nthreads)                                      \
     {                                                      \
+        if (handle == NULL)                                \
+            return ICS_VALUE_ERROR;                        \
         try {                                              \
             reinterpret_cast<yxt_handle>(handle)->lstics(  \
                 data,                                      \
@@ -1777,6 +1833,8 @@ YXT_LSTICS(yxt_lstics_Hd, uint16_t, double)
         double filter,                                   \
         int nthreads)                                    \
     {                                                    \
+        if (handle == NULL)                              \
+            return ICS_VALUE_ERROR;                      \
         try {                                            \
             reinterpret_cast<yxt_handle>(handle)->apcf(  \
                 data,                                    \
