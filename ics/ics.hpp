@@ -1,12 +1,44 @@
-/* ics.hpp
+/**
+ * @file ics.hpp
+ * @brief Common inlined functions for the ICS library.
+ *
+ * Internal header. Not part of the public API.
+ */
 
-Common inlined functions for the ICS library.
-
+/*
 Copyright (c) 2016-2026, Christoph Gohlke
-This source code is distributed under the BSD 3-Clause license.
+All rights reserved.
 
-Refer to the header file 'ics.h' for documentation and license.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+
+/*
+Any code or documentation derived from this source or its documentation,
+including ports, translations, and reimplementations, whether produced by
+humans or AI, MUST retain the above copyright notice and the license text.
 */
 
 #ifndef ICS_HPP
@@ -15,45 +47,98 @@ Refer to the header file 'ics.h' for documentation and license.
 #include <algorithm>
 #include <iterator>
 
-// number of bytes to align mkl_malloc
+/** @brief Number of bytes to align buffers allocated with mkl_malloc. */
 #define MKL_ALIGN 64
 
-// Number of doubles to append to last dimension of FFT buffer
-// must be >=2 <= MKL_ALIGN/8 and divisible by 2
+/**
+ * @brief Number of doubles appended to last dimension of FFT buffers.
+ *
+ * Must be >= 2, <= MKL_ALIGN / 8, and divisible by 2.
+ */
 #define MKL_ALIGN_D 8
 
 /* definitions implemented in ics.cpp */
+
+/**
+ * @brief Validate shape array.
+ * @param[in] shape Sizes of dimensions.
+ * @param[in] ndims Number of dimensions.
+ * @return ICS_OK if all sizes are positive, else ICS_VALUE_ERROR.
+ */
 int
 validate_shape(const ssize_t *shape, const ssize_t ndims);
+
+/**
+ * @brief Validate bins array.
+ * @param[in] bins Strictly increasing bin end indices.
+ * @param[in] nbins Number of bins.
+ * @param[in] size Maximum allowed value of last bin.
+ * @return ICS_OK if bins are valid, else ICS_VALUE_ERROR.
+ */
 int
 validate_bins(const ssize_t *bins, const ssize_t nbins, const ssize_t size);
+
+/**
+ * @brief Return minimum and maximum in each dimension of array of points.
+ * @param[in] npoints Number of points.
+ * @param[in] ndim Number of dimensions of each point.
+ * @param[in] points Flattened array of npoints * ndim coordinates.
+ * @param[out] out Array of 2 * ndim values: min0, max0, min1, max1, ...
+ */
 void
 minmax(
     const ssize_t npoints,
     const ssize_t ndim,
     const ssize_t *points,
     ssize_t *out);
+
+/**
+ * @brief Return number of index pairs in upper triangle of n x n matrix.
+ * @param[in] n Size of matrix.
+ * @param[in] diag If non-zero, include diagonal.
+ * @return n * (n + 1) / 2 if diag, else n * (n - 1) / 2.
+ */
 ssize_t
 triangular_number(const ssize_t n, int diag);
+
+/**
+ * @brief Return row and column of tn-th index pair in upper triangle.
+ * @param[in] n Size of matrix.
+ * @param[in] tn Linear index into upper triangle.
+ * @param[out] x Row index.
+ * @param[out] y Column index.
+ * @param[in] diag If non-zero, include diagonal.
+ */
 void
 triangular_number_coordinates(
     const ssize_t n, const ssize_t tn, ssize_t *x, ssize_t *y, int diag);
 
-/* Return if number is a power of 2 */
+/**
+ * @brief Return if number is a power of 2 greater than 1.
+ * @param[in] n Number to test.
+ * @return Non-zero if n is a power of 2 and greater than 1.
+ */
 inline int
 ispow2(const int n)
 {
     return (n > 1) & ((n & (n - 1)) == 0);
 }
 
+/** @copydoc ispow2(const int) */
 inline int
 ispow2(const ssize_t n)
 {
     return (n > 1) & ((n & (n - 1)) == 0);
 }
 
-/* Return next highest power of two of 64-bit value */
-/* https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2 */
+/**
+ * @brief Return next highest power of two of 64-bit value.
+ *
+ * See https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2
+ *
+ * @param[in] n Value to round up.
+ * @return Smallest power of two >= n, or 0 if n <= 0.
+ */
 inline int64_t
 nextpow2(int64_t n)
 {
@@ -71,6 +156,11 @@ nextpow2(int64_t n)
     return n;
 }
 
+/**
+ * @brief Return next highest power of two of 32-bit value.
+ * @param[in] n Value to round up.
+ * @return Smallest power of two >= n, or 0 if n <= 0.
+ */
 inline int32_t
 nextpow2(int32_t n)
 {
@@ -87,7 +177,12 @@ nextpow2(int32_t n)
     return n;
 }
 
-/* inline reverse vector */
+/**
+ * @brief Reverse vector in-place.
+ * @tparam T Element type.
+ * @param[in,out] a Vector to reverse.
+ * @param[in] size Number of elements in a.
+ */
 template <typename T>
 inline void
 reverse(T *a, const ssize_t size)
@@ -100,7 +195,13 @@ reverse(T *a, const ssize_t size)
     // }
 }
 
-/* inline scale vector */
+/**
+ * @brief Scale vector in-place.
+ * @tparam T Element type.
+ * @param[in,out] a Vector to scale.
+ * @param[in] size Number of elements in a.
+ * @param[in] scale Factor to multiply elements with.
+ */
 template <typename T>
 inline void
 normalize(T *a, const ssize_t size, const T scale)
@@ -111,6 +212,14 @@ normalize(T *a, const ssize_t size, const T scale)
     // }
 }
 
+/**
+ * @brief Scale and shift vector in-place.
+ * @tparam T Element type.
+ * @param[in,out] a Vector to normalize: a = a * scale + offset.
+ * @param[in] size Number of elements in a.
+ * @param[in] scale Factor to multiply elements with.
+ * @param[in] offset Value to add to scaled elements.
+ */
 template <typename T>
 inline void
 normalize(T *a, const ssize_t size, const T scale, const T offset)
@@ -122,7 +231,14 @@ normalize(T *a, const ssize_t size, const T scale, const T offset)
     // }
 }
 
-/* copy vector `b` to `a` */
+/**
+ * @brief Copy vector b to r with type conversion.
+ * @tparam Ti Input element type.
+ * @tparam To Output element type.
+ * @param[out] r Output vector.
+ * @param[in] b Input vector.
+ * @param[in] size Number of elements to copy.
+ */
 template <typename Ti, typename To>
 inline void
 copy(To *r, const Ti *b, const ssize_t size)
@@ -133,7 +249,15 @@ copy(To *r, const Ti *b, const ssize_t size)
     // }
 }
 
-/* copy vector `b` to strided `a` */
+/**
+ * @brief Copy vector b to strided vector a with type conversion.
+ * @tparam Ti Input element type.
+ * @tparam To Output element type.
+ * @param[out] a Strided output vector.
+ * @param[in] b Contiguous input vector.
+ * @param[in] size Number of elements to copy.
+ * @param[in] stride Number of bytes between elements of a.
+ */
 template <typename Ti, typename To>
 inline void
 copy(To *a, const Ti *b, const ssize_t size, const ssize_t stride)
@@ -145,7 +269,14 @@ copy(To *a, const Ti *b, const ssize_t size, const ssize_t stride)
     }
 }
 
-/* copy reverse of vector `b` to `r` */
+/**
+ * @brief Copy reverse of vector b to r with type conversion.
+ * @tparam Ti Input element type.
+ * @tparam To Output element type.
+ * @param[out] r Output vector.
+ * @param[in] b Input vector.
+ * @param[in] size Number of elements to copy.
+ */
 template <typename Ti, typename To>
 inline void
 copy_r(To *r, const Ti *b, const ssize_t size)
@@ -160,7 +291,15 @@ copy_r(To *r, const Ti *b, const ssize_t size)
     // }
 }
 
-/* copy scaled vector `b` to `r` */
+/**
+ * @brief Copy scaled vector b to r with type conversion.
+ * @tparam Ti Input element type.
+ * @tparam To Output element type.
+ * @param[out] r Output vector: r = b * scale.
+ * @param[in] b Input vector.
+ * @param[in] size Number of elements to copy.
+ * @param[in] scale Factor to multiply elements with.
+ */
 template <typename Ti, typename To>
 inline void
 copy(To *r, const Ti *b, const ssize_t size, const Ti scale)
@@ -171,7 +310,16 @@ copy(To *r, const Ti *b, const ssize_t size, const Ti scale)
     // }
 }
 
-/* copy scaled and shifted vector `b` to `r` */
+/**
+ * @brief Copy scaled and shifted vector b to r with type conversion.
+ * @tparam Ti Input element type.
+ * @tparam To Output element type.
+ * @param[out] r Output vector: r = b * scale + offset.
+ * @param[in] b Input vector.
+ * @param[in] size Number of elements to copy.
+ * @param[in] scale Factor to multiply elements with.
+ * @param[in] offset Value to add to scaled elements.
+ */
 template <typename Ti, typename To>
 inline void
 copy(To *r, const Ti *b, const ssize_t size, const Ti scale, const Ti offset)
@@ -184,7 +332,14 @@ copy(To *r, const Ti *b, const ssize_t size, const Ti scale, const Ti offset)
     // }
 }
 
-/* 1D multiply `a` by its complex conjugate inplace */
+/**
+ * @brief Multiply interleaved complex vector by its conjugate in-place.
+ *
+ * Computes the power spectrum: a[i] = |a[i]|^2, imaginary parts set to 0.
+ *
+ * @param[in,out] a Interleaved complex vector (re, im, re, im, ...).
+ * @param[in] size Number of doubles in a (twice the number of complex).
+ */
 inline void
 complex_multiply(double *a, const ssize_t size)
 {
@@ -197,7 +352,12 @@ complex_multiply(double *a, const ssize_t size)
     }
 }
 
-/* 1D multiply `a` by `b`'s complex conjugate and store in `b` */
+/**
+ * @brief Multiply a by complex conjugate of b and store in b.
+ * @param[in] a Interleaved complex vector.
+ * @param[in,out] b Interleaved complex vector. Overwritten with a * conj(b).
+ * @param[in] size Number of doubles in a and b.
+ */
 inline void
 complex_multiply(double *a, double *b, const ssize_t size)
 {
@@ -212,7 +372,13 @@ complex_multiply(double *a, double *b, const ssize_t size)
     }
 }
 
-/* 1D multiply `a` by `b`'s complex conjugate and store in `r` */
+/**
+ * @brief Multiply a by complex conjugate of b and store in r.
+ * @param[out] r Interleaved complex output vector: r = a * conj(b).
+ * @param[in] a Interleaved complex vector.
+ * @param[in] b Interleaved complex vector.
+ * @param[in] size Number of doubles in r, a, and b.
+ */
 inline void
 complex_multiply_(
     double *r, const double *a, const double *b, const ssize_t size)
@@ -228,6 +394,7 @@ complex_multiply_(
     }
 }
 
+/** @copydoc complex_multiply_ */
 inline void
 complex_multiply(
     double *r, const double *a, const double *b, const ssize_t size)
@@ -243,8 +410,17 @@ complex_multiply(
     }
 }
 
-/* 1D multiply `a` by `b`'s complex conjugate and store in `r`.
- * DFTI_PERM_FORMAT only. */
+/**
+ * @brief Multiply a by complex conjugate of b and store in r.
+ *
+ * For vectors in DFTI_PERM_FORMAT only, where the first two doubles hold
+ * the real-valued DC and Nyquist components.
+ *
+ * @param[out] r Output vector in DFTI_PERM_FORMAT.
+ * @param[in] a Vector in DFTI_PERM_FORMAT.
+ * @param[in] b Vector in DFTI_PERM_FORMAT.
+ * @param[in] size Number of doubles in r, a, and b.
+ */
 inline void
 complex_multiply_perm(
     double *r, const double *a, const double *b, const ssize_t size)
@@ -261,7 +437,17 @@ complex_multiply_perm(
     }
 }
 
-/* Inline average data into bins */
+/**
+ * @brief Average data into bins in-place.
+ *
+ * Bin j contains the mean of data[bins[j-1]:bins[j]], with bins[-1] = 0.
+ *
+ * @tparam T Element type.
+ * @param[in,out] data Vector of at least bins[nbins-1] elements.
+ *     The first nbins elements are overwritten with the averages.
+ * @param[in] bins Strictly increasing bin end indices.
+ * @param[in] nbins Number of bins.
+ */
 template <typename T>
 inline void
 average(T *data, const ssize_t *bins, const ssize_t nbins)
@@ -280,7 +466,15 @@ average(T *data, const ssize_t *bins, const ssize_t nbins)
     }
 }
 
-/* Average data into bins */
+/**
+ * @brief Average data into bins.
+ * @tparam Ti Input element type.
+ * @tparam To Output element type.
+ * @param[out] out Vector of nbins averages.
+ * @param[in] data Vector of at least bins[nbins-1] elements.
+ * @param[in] bins Strictly increasing bin end indices.
+ * @param[in] nbins Number of bins.
+ */
 template <typename Ti, typename To>
 inline void
 average(To *out, const Ti *data, const ssize_t *bins, const ssize_t nbins)
@@ -299,7 +493,13 @@ average(To *out, const Ti *data, const ssize_t *bins, const ssize_t nbins)
     }
 }
 
-/* Inplace simple exponential smoothing of vector */
+/**
+ * @brief Smooth vector in-place by forward-backward exponential filter.
+ * @tparam T Element type.
+ * @param[in,out] data Vector to smooth.
+ * @param[in] size Number of elements in data.
+ * @param[in] filter Smoothing factor. No smoothing unless 0 < filter < 1.
+ */
 template <typename T>
 inline void
 smooth(T *data, const ssize_t size, const T filter)
@@ -315,7 +515,26 @@ smooth(T *data, const ssize_t size, const T filter)
     }
 }
 
-/* average, normalize, and smooth correlation function */
+/**
+ * @brief Average, normalize, and smooth correlation function.
+ *
+ * Applies average(), normalize(), and smooth() to a and copies the
+ * result to strided out.
+ *
+ * @tparam Ti Element type of a.
+ * @tparam To Element type of out.
+ * @param[in,out] a Correlation function. Used as work buffer.
+ * @param[out] out Strided output vector of nbins elements.
+ * @param[in] stride Number of bytes between elements of out.
+ * @param[in] bins Strictly increasing bin end indices.
+ * @param[in] nbins Number of bins.
+ * @param[in] scale Factor to multiply averages with.
+ * @param[in] offset Value to add to scaled averages.
+ * @param[in] filter Exponential smoothing factor.
+ * @param[in] skipfirst If true, replace first bin with second bin.
+ * @param[in] size If > 0, use reversed second half of correlation function
+ *     of this size, that is negative lag times.
+ */
 template <typename Ti, typename To>
 inline void
 anscf(
@@ -345,8 +564,22 @@ anscf(
     copy(out, a, nbins, stride);
 }
 
-/* Return if region is selected */
-/* A mask value != 0 means a pixel is selected, i.e. not masked */
+/**
+ * @brief Return if rectangular region is selected by mask.
+ *
+ * A mask value != 0 means a pixel is selected, that is not masked.
+ *
+ * @tparam Tm Mask element type.
+ * @param[in] mask 2D mask array. If NULL, all regions are selected.
+ * @param[in] strides Byte strides of mask in y and x dimensions.
+ * @param[in] y Top coordinate of region.
+ * @param[in] x Left coordinate of region.
+ * @param[in] length Size of region in y dimension.
+ * @param[in] width Size of region in x dimension.
+ * @param[in] mode One of ICS_MASK_ANY, ICS_MASK_FIRST, ICS_MASK_CENTER,
+ *     or ICS_MASK_ALL.
+ * @return True if region is selected.
+ */
 template <typename Tm>
 inline bool
 selected(
@@ -399,7 +632,13 @@ selected(
     return false;
 }
 
-/* In-place add integer with clamp to integer range */
+/**
+ * @brief Add integer to value in-place, clamped to range of value type.
+ * @tparam Td Integer type of data.
+ * @tparam Ti Integer type of value.
+ * @param[in,out] data Pointer to value to modify.
+ * @param[in] value Value to add.
+ */
 template <typename Td, typename Ti>
 inline void
 add_int(Td *data, const Ti value)
@@ -416,6 +655,7 @@ add_int(Td *data, const Ti value)
     }
 }
 
+/** @brief Add value to double in-place without clamping. */
 template <typename Tv>
 inline void
 add_int(double *data, const Tv value)
@@ -423,6 +663,7 @@ add_int(double *data, const Tv value)
     *data += (double)value;
 }
 
+/** @brief Add value to float in-place without clamping. */
 template <typename Tv>
 inline void
 add_int(float *data, const Tv value)
@@ -430,7 +671,13 @@ add_int(float *data, const Tv value)
     *data += (float)value;
 }
 
-/* In-place add float with clamp to integer range */
+/**
+ * @brief Add float to integer in-place, rounded and clamped to range.
+ * @tparam Td Integer type of data.
+ * @tparam Tf Floating point type of value.
+ * @param[in,out] data Pointer to value to modify.
+ * @param[in] value Value to add.
+ */
 template <typename Td, typename Tf>
 inline void
 add_float(Td *data, const Tf value)
@@ -450,6 +697,7 @@ add_float(Td *data, const Tf value)
     }
 }
 
+/** @brief Add value to float in-place without rounding or clamping. */
 template <typename Tf>
 inline void
 add_float(float *data, const Tf value)
@@ -457,11 +705,39 @@ add_float(float *data, const Tf value)
     *data += (float)value;
 }
 
+/** @brief Add value to double in-place without rounding or clamping. */
 template <typename Tf>
 inline void
 add_float(double *data, const Tf value)
 {
     *data += (double)value;
 }
+
+/**
+ * @brief Record first error code from within OpenMP parallel region.
+ * @param[in,out] error Shared error code. Only set if ICS_OK.
+ * @param[in] value Error code to record.
+ */
+inline void
+set_error(int &error, const int value)
+{
+#pragma omp critical(ics_set_error)
+    {
+        if (error == ICS_OK) {
+            error = value;
+        }
+    }
+}
+
+/**
+ * @brief Limit MKL to one thread in calling thread during object lifetime.
+ *
+ * RAII guard used in OpenMP regions to prevent oversubscription.
+ */
+struct mkl_single_thread {
+    int previous_; /**< Previous thread-local number of MKL threads. */
+    mkl_single_thread() : previous_(mkl_set_num_threads_local(1)) {}
+    ~mkl_single_thread() { mkl_set_num_threads_local(previous_); }
+};
 
 #endif /* ICS_HPP */
