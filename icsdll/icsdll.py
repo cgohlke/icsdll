@@ -29,6 +29,10 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+# Any code or documentation derived from this source or its documentation,
+# including ports, translations, and reimplementations, whether produced by
+# humans or AI, MUST retain the above copyright notice and the license text.
+
 """Interface to the image correlation spectroscopy library ICSx64.dll.
 
 ICSdll is a Python ctypes interface to the Image Correlation Spectroscopy
@@ -51,7 +55,24 @@ time series data:
 
 :Author: `Christoph Gohlke <https://www.cgohlke.com>`_
 :License: BSD-3-Clause
-:Version: 2026.3.3
+:Version: 2026.12.16
+:DOI: `10.5281/zenodo.25221332 <https://doi.org/10.5281/zenodo.25221332>`_
+
+Quickstart
+----------
+
+Install the icsdll package and all dependencies from the
+`Python Package Index <https://pypi.org/project/icsdll/>`_::
+
+    python -m pip install -U icsdll
+
+The package is available on Windows 64-bit Intel and AMD architectures only.
+
+See the `Documentation <https://www.cgohlke.com/docs/icsdll/>`_
+and C++ source code for using the programming interface.
+
+Source code and support are available on
+`GitHub <https://github.com/cgohlke/icsdll>`_.
 
 Requirements
 ------------
@@ -59,15 +80,38 @@ Requirements
 This revision was tested with the following requirements and dependencies
 (other versions may work):
 
-- `CPython <https://www.python.org>`_ 3.11.9, 3.12.10, 3.13.12, 3.14.3 64-bit
-- `Numpy <https://pypi.org/project/numpy>`_ 2.4.2
+- `CPython <https://www.python.org>`_ 3.12, 3.13, 3.14, 3.15, win-amd64
+- `Numpy <https://pypi.org/project/numpy>`_ 2.5.5
 - `Intel(r) oneAPI Math Kernel Library <https://software.intel.com/mkl>`_
-  2025.3 (build)
-- `Visual Studio 2022 C++ compiler <https://visualstudio.microsoft.com/>`_
+  2026.2 (build)
+- `Visual Studio 2026 C++ compiler <https://visualstudio.microsoft.com/>`_
   (build)
 
 Revisions
 ---------
+
+2026.12.16
+
+- Fix buffer overflow in yxt_dft.
+- Fix ipcf output shape for points not centered on origin.
+- Fix rfftnd.lstics and rfftnd.imsd passing byte strides (breaking).
+- Fix ndpointer accepting None for required arguments.
+- Fix zyx_deconv (initialization, PSF centering and normalization).
+- Fix race condition in yxt.ipcf.
+- Fix lstics block validation for asymmetric lines.
+- Remove xyt alias for yxt (breaking).
+- Make npoints argument of circle keyword-only (breaking).
+- Report memory errors and exceptions from OpenMP regions.
+- Validate array shapes, dtypes, and lengths before calling DLL functions.
+- Return float64 from yxt_dft for all int32 input.
+- Default zyx_deconv output dtype to float64 for float64 input.
+- Raise ValueError for unsupported dtypes and smooth in yxt_correct_bleaching.
+- Add public IcsDll class for interfacing with the C++ library.
+- Add type hints.
+- Improve documentation, switch to Google style (Python) and Doxygen (C++).
+- Drop support for Python 3.11 and numpy 2.0 (SPEC0).
+- Support Python 3.15.
+- Rebuild package with oneAPI MKL 2026.2.
 
 2026.3.3
 
@@ -79,46 +123,10 @@ Revisions
 
 2025.8.8
 
-- Support Python 3.14.
-- Rebuild package with oneAPI MKL 2025.2.
+- …
 
-2025.1.6
-
-- Support Python 3.13 and numpy 2.
-- Rebuild package with oneAPI MKL 2025.0.
-
-2024.1.6
-
-- Rebuild package with oneAPI MKL 2024.0.0.
-
-2023.1.6
-
-- Rebuild package with oneAPI MKL 2022.2.1 and Visual Studio 2022.
-- Update metadata.
-
-2022.2.6
-
-- Rebuild package with oneAPI 2022.
-
-2021.3.2
-
-- Rebuild package.
-
-2019.11.22
-
-- Wrap yxt_dft functions.
-- Upgrade to ICSx64.DLL version 2019.11.22.
-
-2019.7.10
-
-- Pass 22 tests.
-- Wrap apcf, imsd, and lstics functions.
-- Raise IcsError in case of DLL function errors.
-- Use ICSx64.DLL version 2019.7.10.
-
-2019.5.22
-
-- Initial release based on ICSx64.DLL version 2018.7.18.
+Refer to the CHANGES file for older revisions
+and the ics.h header for C++ library changes.
 
 Notes
 -----
@@ -126,8 +134,6 @@ Notes
 ICSdll was developed, built, and tested on 64-bit Windows only.
 
 The API is not stable and might change between revisions.
-
-Refer to the C++ header file and source code for function signatures.
 
 References
 ----------
@@ -144,10 +150,11 @@ References
 
 from __future__ import annotations
 
-__version__ = '2026.3.3'
+__version__ = '2026.12.16'
 
 __all__ = [
     'API',
+    'IcsDll',
     'IcsError',
     '__version__',
     'bins2times',
@@ -161,7 +168,6 @@ __all__ = [
     'points2distances',
     'radial',
     'rfftnd',
-    'xyt',
     'yxt',
     'yxt_apcf',
     'yxt_correct_bleaching',
@@ -177,457 +183,599 @@ import ctypes
 import math
 import os
 import warnings
+from ctypes import (
+    POINTER,
+    c_char_p,
+    c_double,
+    c_float,
+    c_int,
+    c_int32,
+    c_int64,
+    c_size_t,
+    c_ssize_t,
+)
+from typing import TYPE_CHECKING, override
 
 import numpy
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Container, Iterator, Sequence
+    from types import TracebackType
+    from typing import Any, Literal, Self
 
-def API(dllname: str | None = None) -> ctypes.CDLL:  # noqa: N802
-    """Return ctypes interface to functions of ICSx64 DLL."""
-    from ctypes import (
-        POINTER,
-        c_char_p,
-        c_double,
-        c_float,
-        c_int,
-        c_int32,
-        c_int64,
-        c_size_t,
-        c_ssize_t,
-    )
+    from numpy.typing import ArrayLike, DTypeLike, NDArray
 
-    c_ssize_t_p = POINTER(c_ssize_t)
-    c_double_p = POINTER(c_double)
-    handle_t = c_size_t
 
-    if dllname is None:
-        dllname = os.path.join(os.path.dirname(__file__), 'ICSx64.dll')
+class IcsDll(ctypes.CDLL):
+    """Ctypes interface to ICSx64 DLL.
 
-    api = ctypes.CDLL(dllname)
+    A module-level instance is available as :py:obj:`API`.
 
-    version = c_char_p.in_dll(api, 'ICS_VERSION').value
-    assert version is not None
-    api.VERSION = version.decode('ascii')
+    Constants of the DLL are available as attributes,
+    for example :py:attr:`IcsDll.MODE_FCS`.
 
-    api.FALSE = 0
-    api.TRUE = 1
+    Parameters:
+        dllname:
+            Path to DLL.
+            Defaults to ``ICSx64.dll`` in the package directory.
 
-    api.OK = 0
-    api.ERROR = -1
-    api.VALUE_ERROR = -2
-    api.MEMORY_ERROR = -3
-    api.NOTIMPLEMENTED_ERROR = -4
+    """
 
-    api.VALUE_ERROR1 = -201
-    api.VALUE_ERROR2 = -202
-    api.VALUE_ERROR3 = -203
-    api.VALUE_ERROR4 = -204
-    api.VALUE_ERROR5 = -205
-    api.VALUE_ERROR6 = -206
-    api.VALUE_ERROR7 = -207
-    api.VALUE_ERROR8 = -208
-    api.VALUE_ERROR9 = -209
+    VERSION: str
+    """Version of ICSx64 DLL."""
 
-    api.MODE_DEFAULT = 0
-    api.MODE_TIME = 1  # do not center correlation results in axis 0 (time)
-    api.MODE_FCS = 2  # normalize correlation results according to FCS
-    api.MODE_CC = 4  # allocate second buffer for cross correlation
+    FALSE: int = 0
+    """Boolean false value of DLL."""
 
-    api.AXIS0 = 1  # do not center correlation results in axis 0
-    api.AXIS1 = 8  # do not center correlation results in axis 1
-    api.AXIS2 = 16  # do not center correlation results in axis 2
+    TRUE: int = 1
+    """Boolean true value of DLL."""
 
-    api.MASK_DEFAULT = 0
-    api.MASK_ANY = 0  # any one value must be True
-    api.MASK_FIRST = 1  # first mask value must be True
-    api.MASK_CENTER = 2  # center mask value must be True
-    api.MASK_ALL = 4  # all mask values must be True
-    api.MASK_CLEAR = 32  # clear output if not calculated
+    OK: int = 0
+    """Return code for success."""
 
-    api.RADIUS = 1
-    api.DIAMETER = 2
+    ERROR: int = -1
+    """Return code for unspecified error."""
 
-    api.NLSP_ND = 1
-    api.NLSP_1DPCF = 100
+    VALUE_ERROR: int = -2
+    """Return code for invalid argument value."""
 
-    api.ICS_DECONV_DEFAULT = 1
-    api.ICS_DECONV_RICHARDSON_LUCY = 1
-    api.ICS_DECONV_WIENER = 2
-    api.ICS_DECONV_NOPAD = 256
+    MEMORY_ERROR: int = -3
+    """Return code for failed memory allocation."""
 
-    api.DTYPES = {'l': 'i', 'i': 'i', 'h': 'h', 'H': 'H', 'd': 'd', 'f': 'f'}
+    NOTIMPLEMENTED_ERROR: int = -4
+    """Return code for not implemented feature."""
 
-    def ndpointer(
-        *,
-        dtype=None,
-        ndim=None,
-        shape=None,
-        flags=None,
-        null=False,
-    ):
-        """Return numpy.ctypes.ndpointer type that also accepts None/NULL."""
-        cls = numpy.ctypeslib.ndpointer(dtype, ndim, shape, flags)
-        if not null:
-            return cls
-        from_param_ = cls.from_param
+    VALUE_ERROR1: int = -201
+    """Return code for specific invalid argument value 1."""
 
-        def from_param(cls, param):
-            del cls  # unused
-            if param is None:
-                return param
-            return from_param_(param)
+    VALUE_ERROR2: int = -202
+    """Return code for specific invalid argument value 2."""
 
-        cls.from_param = classmethod(from_param)  # type: ignore[assignment]
-        return cls
+    VALUE_ERROR3: int = -203
+    """Return code for specific invalid argument value 3."""
 
-    def outer(a, b, /, skip=()):
-        return ((x, y) for x in a for y in b if (x, y) not in skip)
+    VALUE_ERROR4: int = -204
+    """Return code for specific invalid argument value 4."""
 
-    # rfft#d_ functions
-    for nd in (1, 2, 3):
-        rfftnd = f'rfft{nd}d_'
+    VALUE_ERROR5: int = -205
+    """Return code for specific invalid argument value 5."""
 
-        func = getattr(api, rfftnd + 'new')
-        func.argtypes = [c_ssize_t] * nd + [c_int]
-        func.restype = handle_t
+    VALUE_ERROR6: int = -206
+    """Return code for specific invalid argument value 6."""
 
-        func = getattr(api, rfftnd + 'del')
-        func.argtypes = [handle_t]
-        func.restype = None
+    VALUE_ERROR7: int = -207
+    """Return code for specific invalid argument value 7."""
 
-        func = getattr(api, rfftnd + 'mode')
-        func.argtypes = [handle_t, c_int]
-        func.restype = None
+    VALUE_ERROR8: int = -208
+    """Return code for specific invalid argument value 8."""
 
-        for i, o in outer('dfihH', 'df'):
-            ai = ndpointer(dtype=i, ndim=nd)
-            ao = ndpointer(dtype=o, ndim=nd)
+    VALUE_ERROR9: int = -209
+    """Return code for specific invalid argument value 9."""
 
-            func = getattr(api, rfftnd + f'autocorrelate_{i}{o}')
-            func.argtypes = [handle_t, ai, ao, c_ssize_t_p]
-            func.restype = c_int
+    MODE_DEFAULT: int = 0
+    """Correlation mode without normalization, centered on zero lag."""
 
-            func = getattr(api, rfftnd + f'crosscorrelate_{i}{o}')
-            func.argtypes = [handle_t, ai, ai, ao, c_ssize_t_p, c_ssize_t_p]
-            func.restype = c_int
+    MODE_TIME: int = 1
+    """Flag disabling centering of correlations along axis 0 (time).
 
-    # rfft2d_lstics
-    for o in 'fd':
-        func = getattr(api, f'rfft2d_lstics_{o}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype='d', ndim=2),  # data
-            ndpointer(dtype='d', ndim=2, null=True),  # channel
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=o, ndim=2),  # out
-            c_ssize_t_p,  # outstrides
-            ndpointer(dtype='intp', ndim=1),  # line
-            ndpointer(dtype='intp', ndim=1),  # bins
-            c_ssize_t,  # nbins
-            c_double,  # filter
-        ]
+    Same as :py:attr:`IcsDll.AXIS0`.
+    """
 
-    # rfft3d_imsd
-    for o in 'fd':
-        func = getattr(api, f'rfft3d_imsd_{o}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype='d', ndim=3),  # data
-            ndpointer(dtype='d', ndim=3, null=True),  # channel
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=o, ndim=3),  # out
-            c_ssize_t_p,  # outstrides
-            ndpointer(dtype='intp', ndim=1),  # bins
-            c_ssize_t,  # nbins
-            c_double,  # filter
-        ]
+    MODE_FCS: int = 2
+    """Flag normalizing correlations by product of means minus 1."""
 
-    # nlsp class
-    # TODO: test nlsp_ functions
-    api.nlsp_new.restype = handle_t
-    api.nlsp_new.argtypes = [c_int, c_ssize_t_p]
+    MODE_CC: int = 4
+    """Flag preallocating buffer for cross-correlation."""
 
-    api.nlsp_del.restype = None
-    api.nlsp_del.argtypes = [handle_t]
+    AXIS0: int = 1
+    """Flag disabling centering of correlations along axis 0."""
 
-    api.nlsp_get.restype = c_int
-    api.nlsp_get.argtypes = [
-        handle_t,
-        c_ssize_t_p,
-        c_ssize_t_p,
-        c_double_p,
-        c_double_p,
-    ]
+    AXIS1: int = 8
+    """Flag disabling centering of correlations along axis 1."""
 
-    api.nlsp_set.restype = c_int
-    api.nlsp_set.argtypes = [
-        handle_t,
-        c_ssize_t,
-        c_ssize_t,
-        ndpointer(dtype='float64', shape=(6,), null=True),
-        c_double,
-        c_double,
-    ]
+    AXIS2: int = 16
+    """Flag disabling centering of correlations along axis 2."""
 
-    for dt in 'fd':
-        func = getattr(api, f'nlsp_eval_{dt}')
-        func.restype = c_int
-        func.argtypes = [handle_t, ndpointer(dtype=dt), c_ssize_t_p]
+    MASK_DEFAULT: int = 0
+    """Default mask mode.
 
-        func = getattr(api, f'nlsp_solve_{dt}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype=dt),  # data
-            c_ssize_t_p,  # strides
-            ndpointer(dtype='float64', ndim=1),  # extra
-            ndpointer(dtype='float64', ndim=1, null=True),  # guess
-            ndpointer(dtype='float64', ndim=1, null=True),  # bounds
-            ndpointer(dtype='float64', ndim=1, null=True),  # datasolution
-        ]
+    Same as :py:attr:`IcsDll.MASK_ANY`.
+    """
 
-    # yxt class
-    api.yxt_new.restype = handle_t
-    api.yxt_new.argtypes = [c_ssize_t_p]
+    MASK_ANY: int = 0
+    """Mask mode selecting blocks with any non-zero mask value."""
 
-    api.yxt_del.restype = None
-    api.yxt_del.argtypes = [handle_t]
+    MASK_FIRST: int = 1
+    """Mask mode selecting blocks with non-zero first mask value."""
 
-    api.yxt_get_buffer.restype = c_double_p
-    api.yxt_get_buffer.argtypes = [handle_t, c_ssize_t_p, c_ssize_t_p]
+    MASK_CENTER: int = 2
+    """Mask mode selecting blocks with non-zero center mask value."""
 
-    for ti, to in outer('dfihH', 'df'):
-        # yxt_ipcf_*
-        func = getattr(api, f'yxt_ipcf_{ti}{to}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype=ti, ndim=3),  # data
-            ndpointer(dtype=ti, ndim=3, null=True),  # channel
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=to, ndim=4),  # out
-            c_ssize_t_p,  # outstrides
-            ndpointer(dtype='intp', ndim=1),  # points
-            c_ssize_t,  # npoints
-            ndpointer(dtype='intp', ndim=1),  # bins
-            c_ssize_t,  # nbins
-            c_double,  # threshold
-            c_double,  # filter
-            c_int,  # nthreads
-        ]
+    MASK_ALL: int = 4
+    """Mask mode selecting blocks with all mask values non-zero."""
 
-        # yxt_apcf_*
-        func = getattr(api, f'yxt_apcf_{ti}{to}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype=ti, ndim=2),  # data
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=to, ndim=3),  # out
-            c_ssize_t_p,  # outstrides
-            ndpointer(dtype='intp', ndim=1),  # bins
-            c_ssize_t,  # nbins
-            c_int,  # autocorr
-            c_double,  # filter
-            c_int,  # nthreads
-        ]
+    MASK_CLEAR: int = 32
+    """Flag zeroing output of blocks not selected by mask."""
 
-        # yxt_imsd_*
-        func = getattr(api, f'yxt_imsd_{ti}{to}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype=ti, ndim=3, null=True),  # data
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=ti, ndim=3, null=True),  # data1
-            c_ssize_t_p,  # strides1
-            ndpointer(dtype='int32', ndim=2, null=True),  # mask
-            c_ssize_t_p,  # maskstrides
-            c_int,  # maskmode
-            ndpointer(dtype=to, ndim=5),  # out
-            c_ssize_t_p,  # outstrides
-            c_ssize_t_p,  # blocks
-            ndpointer(dtype='intp', ndim=1, null=True),  # bins
-            c_ssize_t,  # nbins
-            c_double,  # filter
-            c_int,  # nthreads
-        ]
+    RADIUS: int = 1
+    """Radial line mode with lines starting at center."""
 
-        # yxt_lstics_*
-        func = getattr(api, f'yxt_lstics_{ti}{to}')
-        func.restype = c_int
-        func.argtypes = [
-            handle_t,
-            ndpointer(dtype=ti, ndim=3, null=True),  # data
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=ti, ndim=3, null=True),  # data1
-            c_ssize_t_p,  # strides1
-            ndpointer(dtype='int32', ndim=2, null=True),  # mask
-            c_ssize_t_p,  # maskstrides
-            c_int,  # maskmode
-            ndpointer(dtype=to, ndim=5),  # out
-            c_ssize_t_p,  # outstrides
-            ndpointer(dtype='intp', ndim=3),  # lines
-            c_ssize_t_p,  # lineshape
-            c_ssize_t_p,  # blocks
-            ndpointer(dtype='intp', ndim=1),  # bins
-            c_ssize_t,  # nbins
-            c_double,  # filter
-            c_int,  # nthreads
-        ]
+    DIAMETER: int = 2
+    """Radial line mode with lines centered on center."""
 
-    # ipcf_nlsp_1dpcf
-    for dt in 'f':
-        func = getattr(api, f'ipcf_nlsp_1dpcf_{dt}')
-        func.restype = c_int
-        func.argtypes = [
-            ndpointer(dtype=dt, ndim=4),  # ipcf
-            c_ssize_t_p,  # shape
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=dt, ndim=1),  # times
-            ndpointer(dtype=dt, ndim=1),  # distances
-            ndpointer(dtype=dt, ndim=1),  # args
-            ndpointer(dtype=dt, ndim=1, null=True),  # bounds
-            ndpointer(dtype=dt, ndim=4, null=True),  # ix
-            c_ssize_t_p,  # stridesx
-            ndpointer(dtype=dt, ndim=4, null=True),  # ifx
-            c_ssize_t_p,  # stridesfx
-            ndpointer(dtype=dt, ndim=4, null=True),  # status
-            c_ssize_t_p,  # stridestatus
-            ndpointer(dtype=dt, ndim=1, null=True),  # settings
-            c_int,  # average (bool)
-            c_int,  # nthreads
-        ]
+    NLSP_ND: int = 1
+    """Reserved nonlinear least squares model. Not supported."""
 
-    # subtract_immobile, yxt_correct_bleaching
-    for dt in 'ihH':
-        ai = ndpointer(dtype=dt, ndim=3)
+    NLSP_1DPCF: int = 100
+    """Nonlinear least squares model of 1D pair correlation function."""
 
-        func = getattr(api, f'yxt_subtract_immobile_{dt}')
-        func.argtypes = [ai, c_ssize_t_p, c_ssize_t_p, c_int]
-        func.restype = c_int
+    ICS_DECONV_DEFAULT: int = 1
+    """Default deconvolution algorithm.
 
-        func = getattr(api, f'yxt_correct_bleaching_{dt}')
-        func.argtypes = [
-            ai,
-            c_ssize_t_p,
-            c_ssize_t_p,
-            ndpointer(dtype='double', ndim=2),
-            c_ssize_t_p,
-            c_double,
-            c_int,
-        ]
-        func.restype = c_int
+    Same as :py:attr:`IcsDll.ICS_DECONV_RICHARDSON_LUCY`.
 
-    # yxt_dft
-    for ti, to in outer('dfihH', 'df', skip={('d', 'f'), ('f', 'd')}):
-        func = getattr(api, f'yxt_dft_{ti}{to}')
-        func.restype = c_int
-        func.argtypes = [
-            ndpointer(dtype=ti, ndim=3),  # data
-            c_ssize_t_p,  # shape
-            c_ssize_t_p,  # strides
-            ndpointer(dtype=to, ndim=3),  # out
-            c_ssize_t_p,  # outshape
-            c_ssize_t_p,  # outstrides
-            c_int,  # nthreads
-        ]
+    """
 
-    # zyx_deconv
-    try:
-        for ti, to in (('f', 'f'), ('d', 'd'), ('H', 'f')):  # outer('fH', 'f')
-            func = getattr(api, f'zyx_deconv_{ti}{to}')
+    ICS_DECONV_RICHARDSON_LUCY: int = 1
+    """Richardson-Lucy deconvolution algorithm."""
+
+    ICS_DECONV_WIENER: int = 2
+    """Wiener deconvolution algorithm. Not implemented."""
+
+    ICS_DECONV_NOPAD: int = 256
+    """Flag padding image only to next power of two for deconvolution."""
+
+    DTYPES: dict[str, str]
+    """Map of NumPy dtype characters to DLL function name suffixes."""
+
+    _name_: str
+
+    def __init__(self, dllname: str | None = None) -> None:
+        # load DLL and set constants and function prototypes
+        self._name_ = 'ICSx64.dll' if dllname is None else dllname
+        if dllname is None:
+            dllname = os.path.join(os.path.dirname(__file__), self._name_)
+
+        super().__init__(dllname)
+
+        # set constants and function prototypes of ICSx64 DLL
+        c_ssize_t_p = POINTER(c_ssize_t)
+        c_double_p = POINTER(c_double)
+        handle_t = c_size_t
+
+        version = c_char_p.in_dll(self, 'ICS_VERSION').value
+        assert version is not None
+        self.VERSION = version.decode('ascii')
+
+        self.DTYPES = {
+            'l': 'i',
+            'i': 'i',
+            'h': 'h',
+            'H': 'H',
+            'd': 'd',
+            'f': 'f',
+        }
+
+        def ndpointer(
+            *,
+            dtype: DTypeLike | None = None,
+            ndim: int | None = None,
+            shape: tuple[int, ...] | None = None,
+            flags: Literal['C_CONTIGUOUS'] | None = None,
+            null: bool = False,
+        ) -> type:
+            # return numpy.ctypes.ndpointer type, also accepting None
+            # numpy stubs do not accept an optional shape, split by overload
+            if shape is None:
+                cls = numpy.ctypeslib.ndpointer(dtype, ndim, None, flags)
+            else:
+                cls = numpy.ctypeslib.ndpointer(
+                    dtype, ndim, shape=shape, flags=flags
+                )
+            if not null:
+                return cls
+
+            def from_param(cls_: type, param: Any) -> Any:
+                del cls_  # unused
+                if param is None:
+                    return param
+                return cls.from_param(param)
+
+            # subclass to not modify ndpointer types cached by numpy
+            return type(
+                cls.__name__ + '_or_null',
+                (cls,),
+                {'from_param': classmethod(from_param)},
+            )
+
+        def outer(
+            a: str, b: str, /, skip: Container[tuple[str, str]] = ()
+        ) -> Iterator[tuple[str, str]]:
+            # generate pairs of elements from a and b, skipping those in skip
+            return ((x, y) for x in a for y in b if (x, y) not in skip)
+
+        # rfft#d_ functions
+        for nd in (1, 2, 3):
+            rfftnd = f'rfft{nd}d_'
+
+            func = getattr(self, rfftnd + 'new')
+            func.argtypes = [c_ssize_t] * nd + [c_int]
+            func.restype = handle_t
+
+            func = getattr(self, rfftnd + 'del')
+            func.argtypes = [handle_t]
+            func.restype = None
+
+            func = getattr(self, rfftnd + 'mode')
+            func.argtypes = [handle_t, c_int]
+            func.restype = None
+
+            for i, o in outer('dfihH', 'df'):
+                ai = ndpointer(dtype=i, ndim=nd)
+                ao = ndpointer(dtype=o, ndim=nd)
+
+                func = getattr(self, rfftnd + f'autocorrelate_{i}{o}')
+                func.argtypes = [handle_t, ai, ao, c_ssize_t_p]
+                func.restype = c_int
+
+                func = getattr(self, rfftnd + f'crosscorrelate_{i}{o}')
+                func.argtypes = [
+                    handle_t,
+                    ai,
+                    ai,
+                    ao,
+                    c_ssize_t_p,
+                    c_ssize_t_p,
+                ]
+                func.restype = c_int
+
+        # rfft2d_lstics
+        for o in 'fd':
+            func = getattr(self, f'rfft2d_lstics_{o}')
             func.restype = c_int
             func.argtypes = [
-                ndpointer(dtype=ti, ndim=3),  # image
+                handle_t,
+                ndpointer(dtype=numpy.float64, ndim=3),  # data
+                ndpointer(dtype=numpy.float64, ndim=3, null=True),  # channel
+                c_ssize_t_p,  # strides in units of double
+                ndpointer(dtype=o, ndim=2),  # out
+                c_ssize_t_p,  # outstrides
+                ndpointer(dtype=numpy.intp, ndim=2, flags='C_CONTIGUOUS'),
+                ndpointer(dtype=numpy.intp, ndim=1),  # bins
+                c_ssize_t,  # nbins
+                c_double,  # filter
+            ]
+
+        # rfft3d_imsd
+        for o in 'fd':
+            func = getattr(self, f'rfft3d_imsd_{o}')
+            func.restype = c_int
+            func.argtypes = [
+                handle_t,
+                ndpointer(dtype=numpy.float64, ndim=3),  # data
+                ndpointer(dtype=numpy.float64, ndim=3, null=True),  # channel
+                c_ssize_t_p,  # strides in units of double
+                ndpointer(dtype=o, ndim=3),  # out
+                c_ssize_t_p,  # outstrides
+                ndpointer(dtype=numpy.intp, ndim=1),  # bins
+                c_ssize_t,  # nbins
+                c_double,  # filter
+            ]
+
+        # nlsp class
+        # TODO: test nlsp_ functions
+        self.nlsp_new.restype = handle_t
+        self.nlsp_new.argtypes = [c_int, c_ssize_t_p]
+
+        self.nlsp_del.restype = None
+        self.nlsp_del.argtypes = [handle_t]
+
+        self.nlsp_get.restype = c_int
+        self.nlsp_get.argtypes = [
+            handle_t,
+            c_ssize_t_p,
+            c_ssize_t_p,
+            c_double_p,
+            c_double_p,
+        ]
+
+        self.nlsp_set.restype = c_int
+        self.nlsp_set.argtypes = [
+            handle_t,
+            c_ssize_t,
+            c_ssize_t,
+            ndpointer(dtype=numpy.float64, shape=(6,), null=True),
+            c_double,
+            c_double,
+        ]
+
+        for dt in 'fd':
+            func = getattr(self, f'nlsp_eval_{dt}')
+            func.restype = c_int
+            func.argtypes = [handle_t, ndpointer(dtype=dt), c_ssize_t_p]
+
+            func = getattr(self, f'nlsp_solve_{dt}')
+            func.restype = c_int
+            func.argtypes = [
+                handle_t,
+                ndpointer(dtype=dt),  # data
+                c_ssize_t_p,  # strides
+                ndpointer(dtype=numpy.float64, ndim=1),  # extra
+                ndpointer(dtype=numpy.float64, ndim=1, null=True),  # guess
+                ndpointer(dtype=numpy.float64, ndim=1, null=True),  # bounds
+                ndpointer(dtype=numpy.float64, ndim=1, null=True),  # datasolut
+            ]
+
+        # yxt class
+        self.yxt_new.restype = handle_t
+        self.yxt_new.argtypes = [c_ssize_t_p]
+
+        self.yxt_del.restype = None
+        self.yxt_del.argtypes = [handle_t]
+
+        self.yxt_get_buffer.restype = c_double_p
+        self.yxt_get_buffer.argtypes = [handle_t, c_ssize_t_p, c_ssize_t_p]
+
+        for ti, to in outer('dfihH', 'df'):
+            # yxt_ipcf_*
+            func = getattr(self, f'yxt_ipcf_{ti}{to}')
+            func.restype = c_int
+            func.argtypes = [
+                handle_t,
+                ndpointer(dtype=ti, ndim=3),  # data
+                ndpointer(dtype=ti, ndim=3, null=True),  # channel
+                c_ssize_t_p,  # strides
+                ndpointer(dtype=to, ndim=4),  # out
+                c_ssize_t_p,  # outstrides
+                ndpointer(dtype=numpy.intp, ndim=1),  # points
+                c_ssize_t,  # npoints
+                ndpointer(dtype=numpy.intp, ndim=1),  # bins
+                c_ssize_t,  # nbins
+                c_double,  # threshold
+                c_double,  # filter
+                c_int,  # nthreads
+            ]
+
+            # yxt_apcf_*
+            func = getattr(self, f'yxt_apcf_{ti}{to}')
+            func.restype = c_int
+            func.argtypes = [
+                handle_t,
+                ndpointer(dtype=ti, ndim=2),  # data
+                c_ssize_t_p,  # strides
+                ndpointer(dtype=to, ndim=3),  # out
+                c_ssize_t_p,  # outstrides
+                ndpointer(dtype=numpy.intp, ndim=1),  # bins
+                c_ssize_t,  # nbins
+                c_int,  # autocorr
+                c_double,  # filter
+                c_int,  # nthreads
+            ]
+
+            # yxt_imsd_*
+            func = getattr(self, f'yxt_imsd_{ti}{to}')
+            func.restype = c_int
+            func.argtypes = [
+                handle_t,
+                ndpointer(dtype=ti, ndim=3, null=True),  # data
+                c_ssize_t_p,  # strides
+                ndpointer(dtype=ti, ndim=3, null=True),  # data1
+                c_ssize_t_p,  # strides1
+                ndpointer(dtype=numpy.int32, ndim=2, null=True),  # mask
+                c_ssize_t_p,  # maskstrides
+                c_int,  # maskmode
+                ndpointer(dtype=to, ndim=5),  # out
+                c_ssize_t_p,  # outstrides
+                c_ssize_t_p,  # blocks
+                ndpointer(dtype=numpy.intp, ndim=1, null=True),  # bins
+                c_ssize_t,  # nbins
+                c_double,  # filter
+                c_int,  # nthreads
+            ]
+
+            # yxt_lstics_*
+            func = getattr(self, f'yxt_lstics_{ti}{to}')
+            func.restype = c_int
+            func.argtypes = [
+                handle_t,
+                ndpointer(dtype=ti, ndim=3, null=True),  # data
+                c_ssize_t_p,  # strides
+                ndpointer(dtype=ti, ndim=3, null=True),  # data1
+                c_ssize_t_p,  # strides1
+                ndpointer(dtype=numpy.int32, ndim=2, null=True),  # mask
+                c_ssize_t_p,  # maskstrides
+                c_int,  # maskmode
+                ndpointer(dtype=to, ndim=5),  # out
+                c_ssize_t_p,  # outstrides
+                ndpointer(dtype=numpy.intp, ndim=3),  # lines
+                c_ssize_t_p,  # lineshape
+                c_ssize_t_p,  # blocks
+                ndpointer(dtype=numpy.intp, ndim=1),  # bins
+                c_ssize_t,  # nbins
+                c_double,  # filter
+                c_int,  # nthreads
+            ]
+
+        # ipcf_nlsp_1dpcf
+        for dt in 'f':
+            func = getattr(self, f'ipcf_nlsp_1dpcf_{dt}')
+            func.restype = c_int
+            func.argtypes = [
+                ndpointer(dtype=dt, ndim=4),  # ipcf
                 c_ssize_t_p,  # shape
                 c_ssize_t_p,  # strides
-                ndpointer(dtype=ti, ndim=3),  # psf
+                ndpointer(dtype=dt, ndim=1),  # times
+                ndpointer(dtype=dt, ndim=1),  # distances
+                ndpointer(dtype=dt, ndim=1),  # args
+                ndpointer(dtype=dt, ndim=1, null=True),  # bounds
+                ndpointer(dtype=dt, ndim=4, null=True),  # ix
+                c_ssize_t_p,  # stridesx
+                ndpointer(dtype=dt, ndim=4, null=True),  # ifx
+                c_ssize_t_p,  # stridesfx
+                ndpointer(dtype=dt, ndim=4, null=True),  # status
+                c_ssize_t_p,  # stridestatus
+                ndpointer(dtype=dt, ndim=1, null=True),  # settings
+                c_int,  # average (bool)
+                c_int,  # nthreads
+            ]
+
+        # subtract_immobile, yxt_correct_bleaching
+        for dt in 'ihH':
+            ai = ndpointer(dtype=dt, ndim=3)
+
+            func = getattr(self, f'yxt_subtract_immobile_{dt}')
+            func.argtypes = [ai, c_ssize_t_p, c_ssize_t_p, c_int]
+            func.restype = c_int
+
+            func = getattr(self, f'yxt_correct_bleaching_{dt}')
+            func.argtypes = [
+                ai,
+                c_ssize_t_p,
+                c_ssize_t_p,
+                ndpointer(dtype=numpy.float64, ndim=2),
+                c_ssize_t_p,
+                c_double,
+                c_int,
+            ]
+            func.restype = c_int
+
+        # yxt_dft
+        for ti, to in outer('dfihH', 'df', skip={('d', 'f'), ('f', 'd')}):
+            func = getattr(self, f'yxt_dft_{ti}{to}')
+            func.restype = c_int
+            func.argtypes = [
+                ndpointer(dtype=ti, ndim=3),  # data
                 c_ssize_t_p,  # shape
                 c_ssize_t_p,  # strides
                 ndpointer(dtype=to, ndim=3),  # out
                 c_ssize_t_p,  # outshape
                 c_ssize_t_p,  # outstrides
-                c_int,  # niter
-                c_int,  # mode
                 c_int,  # nthreads
             ]
-    except AttributeError:
-        pass
 
-    # helper functions
-    api.radial.restype = c_ssize_t
-    api.radial.argtypes = [
-        ndpointer(dtype='intp', ndim=3),
-        c_ssize_t,
-        c_ssize_t,
-        ndpointer(dtype='float64', ndim=1),
-        c_int,
-    ]
+        # zyx_deconv
+        try:
+            for ti, to in (('f', 'f'), ('d', 'd'), ('H', 'f')):
+                # outer('fH', 'f')
+                func = getattr(self, f'zyx_deconv_{ti}{to}')
+                func.restype = c_int
+                func.argtypes = [
+                    ndpointer(dtype=ti, ndim=3),  # image
+                    c_ssize_t_p,  # shape
+                    c_ssize_t_p,  # strides
+                    ndpointer(dtype=ti, ndim=3),  # psf
+                    c_ssize_t_p,  # shape
+                    c_ssize_t_p,  # strides
+                    ndpointer(dtype=to, ndim=3),  # out
+                    c_ssize_t_p,  # outshape
+                    c_ssize_t_p,  # outstrides
+                    c_int,  # niter
+                    c_int,  # mode
+                    c_int,  # nthreads
+                ]
+        except AttributeError:
+            pass
 
-    api.circle.restype = c_ssize_t
-    api.circle.argtypes = [
-        c_ssize_t,
-        ndpointer(dtype='intp', ndim=2, null=True),
-        c_ssize_t,
-    ]
+        # helper functions
+        self.radial.restype = c_ssize_t
+        self.radial.argtypes = [
+            ndpointer(dtype=numpy.intp, ndim=3),
+            c_ssize_t,
+            c_ssize_t,
+            ndpointer(dtype=numpy.float64, ndim=1),
+            c_int,
+        ]
 
-    api.logbins.restype = c_ssize_t
-    api.logbins.argtypes = [
-        c_ssize_t,
-        c_ssize_t,
-        ndpointer(dtype='intp', ndim=1),
-    ]
+        self.circle.restype = c_ssize_t
+        self.circle.argtypes = [
+            c_ssize_t,
+            ndpointer(dtype=numpy.intp, ndim=2, null=True),
+            c_ssize_t,
+        ]
 
-    api.points2distances_f.restype = c_float
-    api.points2distances_f.argtypes = [
-        ndpointer(dtype='intp', ndim=2),
-        c_ssize_t,
-        c_float,
-        ndpointer(dtype='float32', ndim=1),
-    ]
+        self.logbins.restype = c_ssize_t
+        self.logbins.argtypes = [
+            c_ssize_t,
+            c_ssize_t,
+            ndpointer(dtype=numpy.intp, ndim=1),
+        ]
 
-    api.points2distances_d.restype = c_double
-    api.points2distances_d.argtypes = [
-        ndpointer(dtype='intp', ndim=2),
-        c_ssize_t,
-        c_double,
-        ndpointer(dtype='float64', ndim=1),
-    ]
+        self.points2distances_f.restype = c_float
+        self.points2distances_f.argtypes = [
+            ndpointer(dtype=numpy.intp, ndim=2),
+            c_ssize_t,
+            c_float,
+            ndpointer(dtype=numpy.float32, ndim=1),
+        ]
 
-    api.bins2times_f.restype = c_int
-    api.bins2times_f.argtypes = [
-        ndpointer(dtype='intp', ndim=1),
-        c_ssize_t,
-        c_float,
-        ndpointer(dtype='float32', ndim=1),
-    ]
+        self.points2distances_d.restype = c_double
+        self.points2distances_d.argtypes = [
+            ndpointer(dtype=numpy.intp, ndim=2),
+            c_ssize_t,
+            c_double,
+            ndpointer(dtype=numpy.float64, ndim=1),
+        ]
 
-    api.bins2times_d.restype = c_int
-    api.bins2times_d.argtypes = [
-        ndpointer(dtype='intp', ndim=1),
-        c_ssize_t,
-        c_double,
-        ndpointer(dtype='float64', ndim=1),
-    ]
+        self.bins2times_f.restype = c_int
+        self.bins2times_f.argtypes = [
+            ndpointer(dtype=numpy.intp, ndim=1),
+            c_ssize_t,
+            c_float,
+            ndpointer(dtype=numpy.float32, ndim=1),
+        ]
 
-    api.nextpow2_i.restype = c_int32
-    api.nextpow2_i.argtypes = [c_int32]
+        self.bins2times_d.restype = c_int
+        self.bins2times_d.argtypes = [
+            ndpointer(dtype=numpy.intp, ndim=1),
+            c_ssize_t,
+            c_double,
+            ndpointer(dtype=numpy.float64, ndim=1),
+        ]
 
-    api.nextpow2_q.restype = c_int64
-    api.nextpow2_q.argtypes = [c_int64]
+        self.nextpow2_i.restype = c_int32
+        self.nextpow2_i.argtypes = [c_int32]
 
-    return api
+        self.nextpow2_q.restype = c_int64
+        self.nextpow2_q.argtypes = [c_int64]
+
+    @override
+    def __repr__(self) -> str:
+        return f'{type(self).__name__}({self._name_!r})'
 
 
-API = API()  # type: ignore[assignment]
+API = IcsDll()
+"""Public instance of :py:class:`IcsDll` for accessing the ICSx64 DLL."""
 
 
 class IcsError(RuntimeError):
-    """Exception raised when ICSx64 DLL functions returns error code."""
+    """Exception raised when ICSx64 DLL function returns error code."""
 
-    def __init__(self, func, err, /):
+    def __init__(
+        self,
+        func: Callable[..., Any],
+        err: int | None,
+        /,
+    ) -> None:
         msg = {
             None: 'NULL',
             API.OK: 'OK',
@@ -648,21 +796,62 @@ class IcsError(RuntimeError):
         RuntimeError.__init__(self, f'{func.__name__} returned {msg}')
 
 
+def _func(
+    prefix: str,
+    /,
+    *dtypes: DTypeLike,
+) -> Any:
+    """Return DLL function for prefix and dtypes or raise ValueError."""
+    try:
+        suffix = ''.join(API.DTYPES[numpy.dtype(dt).char] for dt in dtypes)
+        return getattr(API, prefix + suffix)
+    except (KeyError, AttributeError):
+        names = ', '.join(str(numpy.dtype(dt)) for dt in dtypes)
+        raise ValueError(f'{prefix!r} does not support {names}') from None
+
+
+def _element_strides(a: NDArray[Any], /) -> ctypes.Array[ctypes.c_ssize_t]:
+    """Return strides of array in units of items as ctypes array."""
+    if any(s % a.itemsize for s in a.strides):
+        raise ValueError('strides must be multiples of itemsize')
+    return (ctypes.c_ssize_t * a.ndim)(*(s // a.itemsize for s in a.strides))
+
+
 class rfftnd:
-    """Wrapper for rfft1d_, rfft2d_, or rfft3d_ correlation functions."""
+    """Auto- and cross-correlation of 1D, 2D, or 3D arrays using real FFT.
 
-    def __init__(self, shape, mode):
-        """Initialize rfft correlation handle.
+    By default, correlations are the circular sums of products divided by
+    the array size, with zero lag centered at ``shape // 2``.
 
-        Parameters
-        ----------
-        shape : sequence of int
-            Dimensions of data array (length 1, 2, or 3).
-        mode : int
-            Combination of API.MODE_* flags controlling correlation behavior.
+    """
+
+    def __init__(
+        self,
+        shape: Sequence[int],
+        mode: int,
+    ) -> None:
+        """Create correlation handle for arrays of shape.
+
+        Parameters:
+            shape:
+                Shape of data arrays (length 1, 2, or 3).
+                All dimensions must be powers of two of at least 2.
+            mode:
+                Combination of ``IcsDll.MODE_*`` and ``IcsDll.AXIS*`` flags.
+                :py:attr:`IcsDll.MODE_FCS` normalizes correlations by the
+                product of the array means and subtracts 1.
+                :py:attr:`IcsDll.AXIS0`, :py:attr:`IcsDll.AXIS1`, and
+                :py:attr:`IcsDll.AXIS2` disable centering of zero lag along
+                the respective axis.
+                :py:attr:`IcsDll.MODE_CC` preallocates the cross-correlation
+                buffer.
 
         """
-        self._handle = None
+        self._handle: int | None = None
+        shape = tuple(int(i) for i in shape)
+        if len(shape) not in {1, 2, 3}:
+            raise ValueError(f'invalid shape {shape!r}')
+        self._shape = shape
         self._rfftnd = f'rfft{len(shape)}d_'
         func = getattr(API, self._rfftnd + 'new')
         self._handle = func(*shape, mode)
@@ -671,64 +860,110 @@ class rfftnd:
         self._mode = mode
 
     @property
-    def mode(self):
+    def shape(self) -> tuple[int, ...]:
+        """Shape of data arrays."""
+        return self._shape
+
+    @property
+    def mode(self) -> int:
+        """Combination of ``IcsDll.MODE_*`` and ``IcsDll.AXIS*`` flags."""
         return self._mode
 
     @mode.setter
-    def mode(self, value):
+    def mode(self, value: int) -> None:
         self._mode = value
         func = getattr(API, self._rfftnd + 'mode')
         func(self._handle, value)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.close()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
+        """Release DLL handle."""
         if self._handle:
             func = getattr(API, self._rfftnd + 'del')
             func(self._handle)
         self._handle = None
 
-    def autocorrelate(self, a, /, *, out=None):
-        """Compute in-place autocorrelation of array a.
+    def _validate(
+        self,
+        a: NDArray[Any],
+        out: NDArray[Any] | None,
+        /,
+    ) -> NDArray[Any]:
+        """Return validated output array."""
+        if a.shape != self._shape:
+            raise ValueError(f'shape {a.shape} != {self._shape}')
+        if out is None:
+            # in-place output must be contiguous float array
+            out = a
+        elif out.shape != self._shape:
+            raise ValueError(f'out shape {out.shape} != {self._shape}')
+        if not out.flags['C_CONTIGUOUS']:
+            raise ValueError('out must be C-contiguous')
+        if out.dtype.char not in 'df':
+            raise ValueError(f'out dtype {out.dtype} not float32 or float64')
+        return out
 
-        The result overwrites `a` when `out` is None.
+    def autocorrelate(
+        self,
+        a: NDArray[Any],
+        /,
+        *,
+        out: NDArray[Any] | None = None,
+    ) -> None:
+        """Compute autocorrelation of array.
+
+        Parameters:
+            a:
+                Input array of handle shape.
+            out:
+                Float32 or float64 C-contiguous output array of handle shape.
+                By default, the result overwrites ``a``, which must be float.
 
         """
-        if out is None:
-            out = a
-        elif not out.flags['C_CONTIGUOUS']:
-            raise ValueError('out must be contiguous')
-        func = getattr(
-            API,
-            f'{ self._rfftnd}autocorrelate_'
-            f'{API.DTYPES[a.dtype.char]}{API.DTYPES[out.dtype.char]}',
-        )
+        out = self._validate(a, out)
+        func = _func(self._rfftnd + 'autocorrelate_', a.dtype, out.dtype)
         status = func(self._handle, a, out, a.ctypes.strides)
         if status:
             raise IcsError(func, status)
 
-    def crosscorrelate(self, a, b, /, *, out=None):
-        """Compute cross-correlation of arrays a and b.
+    def crosscorrelate(
+        self,
+        a: NDArray[Any],
+        b: NDArray[Any],
+        /,
+        *,
+        out: NDArray[Any] | None = None,
+    ) -> None:
+        """Compute cross-correlation of two arrays.
 
-        The result overwrites `a` when `out` is None.
+        Parameters:
+            a:
+                First input array of handle shape.
+            b:
+                Second input array.
+                Must have same shape and dtype as ``a``.
+            out:
+                Float32 or float64 C-contiguous output array of handle shape.
+                By default, the result overwrites ``a``, which must be float.
 
         """
-        if out is None:
-            out = a
-        elif not out.flags['C_CONTIGUOUS']:
-            raise ValueError('out must be contiguous')
-        func = getattr(
-            API,
-            f'{self._rfftnd}crosscorrelate_'
-            f'{API.DTYPES[a.dtype.char]}{API.DTYPES[out.dtype.char]}',
-        )
+        out = self._validate(a, out)
+        if b.shape != a.shape or b.dtype != a.dtype:
+            raise ValueError('a and b must have same shape and dtype')
+        func = _func(self._rfftnd + 'crosscorrelate_', a.dtype, out.dtype)
         status = func(
             self._handle, a, b, out, a.ctypes.strides, b.ctypes.strides
         )
@@ -737,51 +972,78 @@ class rfftnd:
 
     def lstics(
         self,
-        data,
+        data: NDArray[Any],
         /,
-        line,
-        bins,
+        line: ArrayLike,
+        bins: ArrayLike,
         *,
-        channel=None,
-        out=None,
-        smooth=0.0,
-    ):
-        """Compute line spatio-temporal image correlation (rfft2d only).
+        channel: NDArray[Any] | None = None,
+        smooth: float = 0.0,
+        out: NDArray[Any] | None = None,
+    ) -> None:
+        """Compute line spatio-temporal correlation along scan line.
 
-        Parameters
-        ----------
-        data : ndarray, shape (y, x)
-            Input image data as float64.
-        line : ndarray of intp
-            Pixel coordinates of scan line.
-        bins : ndarray of intp
-            Logarithmically spaced time-lag bin indices.
-        channel : ndarray or None
-            Optional second channel with same shape as data.
-        out : ndarray
-            Output array; required.
-        smooth : float
-            Gaussian smoothing sigma applied before correlation.
+        Requires a 2D handle of shape (linelength, t).
+        The correlation is FCS-normalized and centered along the line
+        regardless of ``mode``, and averaged into time-lag bins.
+        ``out`` is not modified if the line intensity is close to zero.
+
+        Parameters:
+            data:
+                Float64 image time-series, shape (y, x, >=t).
+            line:
+                (x, y) pixel coordinates of scan line in data,
+                shape (linelength, 2).
+            bins:
+                Increasing upper time-lag bounds of bins.
+                For example, from :py:func:`logbins`.
+            channel:
+                Second float64 channel to cross-correlate with ``data``.
+                Must have same shape and strides as ``data``.
+            smooth:
+                Factor for exponential smoothing of binned correlations.
+                Values outside (0, 1) disable smoothing.
+            out:
+                Float32 or float64 output array, shape (linelength, nbins).
+                Required.
 
         """
         if self._rfftnd != 'rfft2d_':
             raise ValueError('lstics requires rfft2d')
         if out is None:
             raise ValueError('out is required for lstics')
-        func = getattr(
-            API,
-            f'rfft2d_lstics_{API.DTYPES[out.dtype.char]}',
-        )
+        linelength, ntimes = self._shape
+        line = numpy.ascontiguousarray(line, dtype=numpy.intp)
+        bins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
+        if data.ndim != 3 or data.shape[2] < ntimes:
+            raise ValueError('invalid data shape')
+        if line.shape != (linelength, 2):
+            raise ValueError(f'line shape {line.shape} != ({linelength}, 2)')
+        if (
+            line.min() < 0
+            or line[:, 0].max() >= data.shape[1]
+            or line[:, 1].max() >= data.shape[0]
+        ):
+            raise ValueError('line coordinates out of data bounds')
+        if channel is not None and (
+            channel.shape != data.shape or channel.strides != data.strides
+        ):
+            raise ValueError('invalid channel shape or strides')
+        if out.shape != (linelength, bins.size):
+            raise ValueError(
+                f'out shape {out.shape} != ({linelength}, {bins.size})'
+            )
+        func = _func('rfft2d_lstics_', out.dtype)
         status = func(
             self._handle,
             data,
             channel,
-            data.ctypes.strides,
+            _element_strides(data),
             out,
             out.ctypes.strides,
             line,
             bins,
-            len(bins),
+            bins.size,
             smooth,
         )
         if status:
@@ -789,47 +1051,65 @@ class rfftnd:
 
     def imsd(
         self,
-        data,
+        data: NDArray[Any],
         /,
-        bins,
+        bins: ArrayLike,
         *,
-        channel=None,
-        out=None,
-        smooth=0.0,
-    ):
-        """Compute image mean square displacement (rfft3d only).
+        channel: NDArray[Any] | None = None,
+        smooth: float = 0.0,
+        out: NDArray[Any] | None = None,
+    ) -> None:
+        """Compute spatio-temporal image correlation for iMSD analysis.
 
-        Parameters
-        ----------
-        data : ndarray, shape (y, x, t)
-            Input image time-series as float64.
-        bins : ndarray of intp
-            Logarithmically spaced time-lag bin indices.
-        channel : ndarray or None
-            Optional second channel with same shape as data.
-        out : ndarray
-            Output array; required.
-        smooth : float
-            Gaussian smoothing sigma applied before correlation.
+        Requires a 3D handle of shape (ysize, xsize, t).
+        The correlation is FCS-normalized and centered in y and x
+        regardless of ``mode``, and averaged into time-lag bins.
+        ``out`` is not modified if the data intensity is close to zero.
+
+        Parameters:
+            data:
+                Float64 image time-series, shape (>=ysize, >=xsize, >=t).
+                Only the first (ysize, xsize, t) items are used.
+            bins:
+                Increasing upper time-lag bounds of bins.
+                For example, from :py:func:`logbins`.
+            channel:
+                Second float64 channel to cross-correlate with ``data``.
+                Must have same shape and strides as ``data``.
+            smooth:
+                Factor for exponential smoothing of binned correlations.
+                Values outside (0, 1) disable smoothing.
+            out:
+                Float32 or float64 output array, shape (ysize, xsize, nbins).
+                Required.
 
         """
         if self._rfftnd != 'rfft3d_':
             raise ValueError('imsd requires rfft3d')
         if out is None:
             raise ValueError('out is required for imsd')
-        func = getattr(
-            API,
-            f'rfft3d_imsd_{API.DTYPES[out.dtype.char]}',
-        )
+        bins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
+        if data.ndim != 3 or any(
+            i < j for i, j in zip(data.shape, self._shape, strict=True)
+        ):
+            raise ValueError('invalid data shape')
+        if channel is not None and (
+            channel.shape != data.shape or channel.strides != data.strides
+        ):
+            raise ValueError('invalid channel shape or strides')
+        outshape = (*self._shape[:2], bins.size)
+        if out.shape != outshape:
+            raise ValueError(f'out shape {out.shape} != {outshape}')
+        func = _func('rfft3d_imsd_', out.dtype)
         status = func(
             self._handle,
             data,
             channel,
-            data.ctypes.strides,
+            _element_strides(data),
             out,
             out.ctypes.strides,
             bins,
-            len(bins),
+            bins.size,
             smooth,
         )
         if status:
@@ -837,58 +1117,113 @@ class rfftnd:
 
 
 class nlsp:
-    """Wrapper class for nlsp_ functions.
+    """Nonlinear least squares solver with optional bound constraints.
 
-    Solver of non-linear least squares problem with linear boundary
-    constraints using RCI and the Trust-Region algorithm.
+    Uses the MKL trust-region algorithm with reverse communication.
+    Only the 1D pair correlation function diffusion model is supported::
 
-    Only the "1D pair correlation function" diffusion model is currently
-    supported.
+        G(tau) = DC / (1 + 4 D tau / w2) * exp(-d2 / (4 D tau + w2))
+
+    where the solution variables are ``DC`` and ``D``, ``w2`` is the
+    squared beam waist, and ``d2`` is the squared distance between points.
+    Negative data values are fitted as zero.
 
     """
 
-    def __init__(self, shape, /, *, model='1dpcf'):
-        self._handle = None
+    def __init__(
+        self,
+        shape: Sequence[int],
+        /,
+        *,
+        model: str | int = '1dpcf',
+    ) -> None:
+        """Create solver handle for data of shape.
+
+        Parameters:
+            shape:
+                Shape of data to fit, (size,).
+            model:
+                Objective function.
+                Only :py:attr:`IcsDll.NLSP_1DPCF` is supported.
+
+        """
+        self._handle: int | None = None
         warnings.warn('the nlsp class is untested', stacklevel=2)
-        model = {API.NLSP_1DPCF: API.NLSP_1DPCF, '1dpcf': API.NLSP_1DPCF}[
-            model
-        ]
-        shape = (ctypes.c_ssize_t * len(shape))(*shape)
-        self._handle = API.nlsp_new(model, shape)
+        try:
+            model = {
+                API.NLSP_1DPCF: API.NLSP_1DPCF,
+                '1dpcf': API.NLSP_1DPCF,
+            }[model]
+        except KeyError:
+            raise ValueError(f'unsupported model {model!r}') from None
+        shape = tuple(int(i) for i in shape)
+        if len(shape) != 1 or shape[0] < 1:
+            raise ValueError(f'invalid shape {shape!r}')
+        self._size = shape[0]
+        self._handle = API.nlsp_new(model, (ctypes.c_ssize_t * 1)(*shape))
         if self._handle == 0:
             raise IcsError(API.nlsp_new, None)
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.close()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
+        """Release DLL handle."""
         if self._handle:
             API.nlsp_del(self._handle)
         self._handle = None
 
     def solve(
         self,
-        data,
+        data: NDArray[Any],
         /,
-        extra,
+        extra: NDArray[Any],
         *,
-        guess=None,
-        bounds=None,
-        solution=None,
-    ):
-        """Solve nonlinear least squares problem.
+        guess: NDArray[Any] | None = None,
+        bounds: NDArray[Any] | None = None,
+        solution: NDArray[Any] | None = None,
+    ) -> None:
+        """Fit model to data.
 
-        For the 1dpcf model, the 'extra' argument contains the xaxis values,
-        the w2 parameter, and the squared distance.
+        Parameters:
+            data:
+                Float32 or float64 function values to fit, shape (size,).
+            extra:
+                Float64 time values followed by ``w2`` and ``d2``,
+                shape (size + 2,).
+            guess:
+                Initial guess of (DC, D), shape (2,).
+                By default, the previous solution or zeros are used.
+            bounds:
+                Lower and upper bounds of DC and D,
+                (DClower, DCupper, Dlower, Dupper), shape (4,).
+                By default, the problem is solved without constraints.
+            solution:
+                Float64 output array for solution (DC, D), shape (2,).
 
         """
-        func = getattr(API, f'nlsp_solve_{API.DTYPES[data.dtype.char]}')
+        if data.shape != (self._size,):
+            raise ValueError(f'data shape {data.shape} != ({self._size},)')
+        for name, arg, size in (
+            ('extra', extra, self._size + 2),
+            ('guess', guess, 2),
+            ('bounds', bounds, 4),
+            ('solution', solution, 2),
+        ):
+            if arg is not None and arg.shape != (size,):
+                raise ValueError(f'{name} shape {arg.shape} != ({size},)')
+        func = _func('nlsp_solve_', data.dtype)
         status = func(
             self._handle,
             data,
@@ -901,18 +1236,20 @@ class nlsp:
         if status:
             raise IcsError(func, status)
 
-    def eval(self, data, /):
-        """Evaluate function using current solution vector."""
-        func = getattr(API, f'nlsp_eval_{API.DTYPES[data.dtype.char]}')
+    def eval(self, data: NDArray[Any], /) -> None:
+        """Evaluate model at current solution and store in ``data``."""
+        if data.shape != (self._size,):
+            raise ValueError(f'data shape {data.shape} != ({self._size},)')
+        func = _func('nlsp_eval_', data.dtype)
         status = func(self._handle, data, data.ctypes.strides)
         if status:
             raise IcsError(func, status)
 
-    def get(self):
-        """Return solution statuses.
+    def get(self) -> tuple[int, int, float, float]:
+        """Return status of last solve.
 
-        Return number of iterations, stop criterion, initial residual, and
-        final residual.
+        Values are number of iterations, stop criterion, initial residual,
+        and final residual.
 
         """
         it = ctypes.c_ssize_t()
@@ -924,21 +1261,36 @@ class nlsp:
             raise IcsError(API.nlsp_get, status)
         return it.value, st_cr.value, r1.value, r2.value
 
-    def set(self, *, iter1=0, iter2=0, eps=None, eps_jac=0.0, rs=0.0):
+    def set(
+        self,
+        *,
+        iter1: int = 0,
+        iter2: int = 0,
+        eps: NDArray[Any] | None = None,
+        eps_jac: float = 0.0,
+        rs: float = 0.0,
+    ) -> None:
         """Set solver parameters.
 
-        Parameters
-        ----------
-        iter1 : int
-            Maximum number of iterations for the trial step calculation.
-        iter2 : int
-            Maximum number of iterations of the Trust-Region algorithm.
-        eps : ndarray of float64, shape (6,) or None
-            Stopping criteria vector. None uses DLL defaults.
-        eps_jac : float
-            Relative step size used for Jacobian approximation.
-        rs : float
-            Initial step bound. Zero uses DLL default.
+        Non-positive values of ``iter1``, ``iter2``, ``eps_jac``, and items
+        of ``eps`` keep the current settings.
+
+        Parameters:
+            iter1:
+                Maximum number of iterations of trust-region algorithm.
+                Defaults to 400.
+            iter2:
+                Maximum number of iterations of trial step calculation.
+                Defaults to 200.
+            eps:
+                Float64 stopping criteria, shape (6,).
+                Defaults to 1e-10 each.
+            eps_jac:
+                Precision of Jacobian matrix calculation.
+                Defaults to 1e-10.
+            rs:
+                Initial size of trust region.
+                Zero uses MKL default.
 
         """
         status = API.nlsp_set(self._handle, iter1, iter2, eps, eps_jac, rs)
@@ -947,122 +1299,199 @@ class nlsp:
 
 
 class yxt:
-    """Wrapper class for yxt_ image correlation functions.
+    """Correlation analysis of image time-series.
 
     Data arrays are expected in (y, x, t) axis order, where y and x are
     spatial dimensions and t is the time (frame) dimension.
+    Correlation curves are FCS-normalized, averaged into time-lag bins,
+    and optionally smoothed.
 
     """
 
-    def __init__(self, shape, /):
-        """Initialize yxt correlation handle.
+    def __init__(self, shape: Sequence[int], /) -> None:
+        """Create correlation handle for image time-series of shape.
 
-        Parameters
-        ----------
-        shape : sequence of int
-            Shape (y, x, t) of image time-series to be analyzed.
-            Time dimension t is truncated to nearest power of two.
+        Parameters:
+            shape:
+                Shape (y, x, t) of image time-series to analyze.
+                The time dimension must be at least 8 and is truncated to
+                the nearest lower power of two.
 
         """
-        self._handle = None
-        shape = (ctypes.c_ssize_t * len(shape))(*shape)
-        self._handle = API.yxt_new(shape)
+        self._handle: int | None = None
+        cshape = (ctypes.c_ssize_t * len(shape))(*shape)
+        self._handle = API.yxt_new(cshape)
         if self._handle == 0:
             raise IcsError(API.yxt_new, None)
         # retrieve truncated shape
-        API.yxt_get_buffer(self._handle, shape, None)
-        self.shape = int(shape[0]), int(shape[1]), int(shape[2])
+        API.yxt_get_buffer(self._handle, cshape, None)
+        self.shape = int(cshape[0]), int(cshape[1]), int(cshape[2])
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.close()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
+        """Release DLL handle."""
         if self._handle:
             API.yxt_del(self._handle)
         self._handle = None
 
-    def ipcf(
-        self,
-        data,
+    @staticmethod
+    def _validate_block_args(
+        data: NDArray[Any],
+        channel: NDArray[Any] | None,
+        mask: ArrayLike | None,
+        mask_mode: int | None,
+        block: Sequence[int],
         /,
-        points,
-        bins,
-        *,
-        channel=None,
-        out=None,
-        threshold=0.0,
-        smooth=0.0,
-        nthreads=0,
-        verbose=False,
-    ):
-        """Compute image pair correlation function.
+    ) -> tuple[
+        NDArray[Any] | None,
+        ctypes.Array[ctypes.c_int64] | None,
+        NDArray[Any] | None,
+        ctypes.Array[ctypes.c_int64] | None,
+        int,
+        tuple[int, ...],
+    ]:
+        """Return validated arguments common to imsd and lstics."""
+        if channel is not None:
+            if channel.shape != data.shape or channel.dtype != data.dtype:
+                raise ValueError('invalid channel shape or dtype')
+            channel_strides = channel.ctypes.strides
+        else:
+            channel_strides = None
 
-        Parameters
-        ----------
-        data : ndarray, shape (y, x, t)
-            Input image time-series.
-        points : ndarray of intp, shape (npoints, 2)
-            (x, y) pixel offsets from circle or custom geometry.
-        bins : ndarray of intp
-            Logarithmically spaced time-lag bin indices.
-        channel : ndarray or None
-            Optional cross-correlation channel with same shape and strides
-            as data.
-        out : ndarray or None
-            Output array of shape (y', x', npoints, nbins). Allocated if None.
-        threshold : float
-            Pixels below this intensity are excluded.
-        smooth : float
-            Gaussian smoothing sigma applied before correlation.
-        nthreads : int
-            Number of OpenMP threads (0 = use all available).
-        verbose : bool
-            Print shape and stride information.
+        if mask is not None:
+            mask = numpy.asarray(mask)
+            if mask.shape != data.shape[:2]:
+                raise ValueError('invalid mask shape')
+            mask = mask.astype(numpy.int32, copy=False)
+            mask_strides = mask.ctypes.strides
+        else:
+            mask_strides = None
 
-        Returns
-        -------
-        out : ndarray, shape (y', x', npoints, nbins)
+        if mask_mode is None:
+            mask_mode = API.MASK_ANY | API.MASK_CLEAR
 
-        """
+        block = tuple(int(i) for i in block)
+        if (
+            len(block) != 4
+            or min(block) < 1
+            or block[0] > data.shape[0]
+            or block[1] > data.shape[1]
+        ):
+            raise ValueError(f'invalid block {block!r}')
+
+        return channel, channel_strides, mask, mask_strides, mask_mode, block
+
+    def _validate(self, data: NDArray[Any], /) -> None:
+        """Raise ValueError if data shape does not match handle."""
         if (
             data.ndim != 3
             or data.shape[0] != self.shape[0]
             or data.shape[1] != self.shape[1]
+            or data.shape[2] < self.shape[2]
         ):
-            raise ValueError('invalid data shape')
+            raise ValueError(
+                f'data shape {data.shape} does not match {self.shape}'
+            )
+
+    def ipcf(
+        self,
+        data: NDArray[Any],
+        /,
+        points: ArrayLike,
+        bins: ArrayLike,
+        *,
+        channel: NDArray[Any] | None = None,
+        threshold: float = 0.0,
+        smooth: float = 0.0,
+        nthreads: int = 0,
+        verbose: bool = False,
+        out: NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """Compute pair correlation functions of pixels and their neighbors.
+
+        The time series of each pixel (origin) is cross-correlated with
+        the time series of pixels at offsets ``points`` (origin at t,
+        point at t + tau). The first bin is replaced by the second.
+        Only pixels for which the origin and all points lie inside the
+        image are computed.
+
+        Parameters:
+            data:
+                Image time-series, shape (y, x, >=t).
+            points:
+                (x, y) pixel offsets of neighbors relative to origin,
+                shape (npoints, 2).
+                For example, from :py:func:`circle`.
+            bins:
+                Increasing upper time-lag bounds of bins, at most t // 2.
+                For example, from :py:func:`logbins`.
+            channel:
+                Second channel providing the origin time series.
+                Must have same shape and strides as ``data``.
+            threshold:
+                Pixels with mean intensity less than or equal to this value
+                are skipped as origin or point.
+            smooth:
+                Factor for exponential smoothing of binned correlations.
+                Values outside (0, 1) disable smoothing.
+            nthreads:
+                Number of OpenMP threads (0 = use all available).
+            verbose:
+                Print shape and stride information.
+            out:
+                Float32 or float64 output array,
+                shape (y', x', npoints, nbins).
+                By default, allocated as float32.
+
+        Returns:
+            Pair correlation functions, shape (y', x', npoints, nbins).
+            Skipped curves are zero.
+
+        """
+        self._validate(data)
 
         if channel is not None and (
             channel.strides != data.strides or channel.shape != data.shape
         ):
             raise ValueError('invalid channel shape')
 
+        points = numpy.ascontiguousarray(points, dtype=numpy.intp)
+        if points.ndim != 2 or points.shape[1] != 2 or points.shape[0] < 1:
+            raise ValueError(f'invalid points shape {points.shape}')
+        bins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
         npoints = points.shape[0]
-        nbins = len(bins)
+        nbins = bins.size
 
-        x0, y0 = points.min(axis=0)
-        x1, y1 = points.max(axis=0)
+        # output covers pixels for which origin and all points are in data
+        x0, y0 = numpy.minimum(points.min(axis=0), 0)
+        x1, y1 = numpy.maximum(points.max(axis=0), 0)
         outshape = (
             int(data.shape[0] - y1 + y0),
             int(data.shape[1] - x1 + x0),
             npoints,
             nbins,
         )
+        if outshape[0] < 1 or outshape[1] < 1:
+            raise ValueError('points exceed data shape')
         if out is None:
-            out = numpy.zeros(shape=outshape, dtype='float32')
-        elif out.ndim != 4 or out.size < product(outshape):
-            raise ValueError
+            out = numpy.zeros(shape=outshape, dtype=numpy.float32)
+        elif out.shape != outshape:
+            raise ValueError(f'out shape {out.shape} != {outshape}')
 
-        func = getattr(
-            API,
-            'yxt_ipcf_'
-            f'{API.DTYPES[data.dtype.char]}{API.DTYPES[out.dtype.char]}',
-        )
+        func = _func('yxt_ipcf_', data.dtype, out.dtype)
 
         if verbose:
             print('data shape =', data.shape)
@@ -1077,7 +1506,7 @@ class yxt:
             data.ctypes.strides,
             out,
             out.ctypes.strides,
-            points.flatten(),
+            points.reshape(-1),
             npoints,
             bins,
             nbins,
@@ -1092,64 +1521,69 @@ class yxt:
 
     def apcf(
         self,
-        data,
+        data: NDArray[Any],
         /,
-        bins,
+        bins: ArrayLike,
         *,
-        out=None,
-        autocorr=True,
-        smooth=0.0,
-        nthreads=0,
-        verbose=False,
-    ):
-        """Compute Airy detector pair correlation function.
+        autocorr: bool = True,
+        smooth: float = 0.0,
+        nthreads: int = 0,
+        verbose: bool = False,
+        out: NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """Compute pair correlation functions of Airy detector elements.
 
-        Requires yxt handle to have been created with shape (1, ndet, t).
+        The time series of all pairs of detector elements are cross-correlated.
+        The first bin is replaced by the second.
+        Requires a handle of shape (1, ndet, t).
 
-        Parameters
-        ----------
-        data : ndarray, shape (ndet, t)
-            Detector element time traces.
-        bins : ndarray of intp
-            Logarithmically spaced time-lag bin indices.
-        out : ndarray or None
-            Output array of shape (ndet, ndet[, -1], nbins). Allocated if None.
-        autocorr : bool
-            If True, include auto-correlation on diagonal.
-        smooth : float
-            Gaussian smoothing sigma applied before correlation.
-        nthreads : int
-            Number of OpenMP threads (0 = use all available).
-        verbose : bool
-            Print shape and stride information.
+        Parameters:
+            data:
+                Detector element time series, shape (ndet, >=t).
+            bins:
+                Increasing upper time-lag bounds of bins, at most t // 2.
+                For example, from :py:func:`logbins`.
+            autocorr:
+                Include autocorrelations.
+                If ``False``, omit the diagonal from the second axis.
+            smooth:
+                Factor for exponential smoothing of binned correlations.
+                Values outside (0, 1) disable smoothing.
+            nthreads:
+                Number of OpenMP threads (0 = use all available).
+            verbose:
+                Print shape and stride information.
+            out:
+                Float32 or float64 output array, shape (ndet, ndet, nbins)
+                or (ndet, ndet - 1, nbins) if not ``autocorr``.
+                By default, allocated as float32.
 
-        Returns
-        -------
-        out : ndarray, shape (ndet, ndet or ndet-1, nbins)
+        Returns:
+            Pair correlation functions, shape (ndet, ndet, nbins)
+            or (ndet, ndet - 1, nbins).
+            Pairs including a detector with zero intensity are not computed.
 
         """
         if (
             data.ndim != 2
             or data.shape[0] != self.shape[1]
+            or data.shape[1] < self.shape[2]
             or self.shape[0] != 1
         ):
             raise ValueError('invalid data shape')
 
-        nbins = len(bins)
+        bins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
+        nbins = bins.size
         if autocorr:
             outshape = data.shape[0], data.shape[0], nbins
         else:
             outshape = data.shape[0], data.shape[0] - 1, nbins
         if out is None:
-            out = numpy.zeros(shape=outshape, dtype='float32')
-        elif out.ndim != 3 or out.size < product(outshape):
-            raise ValueError
+            out = numpy.zeros(shape=outshape, dtype=numpy.float32)
+        elif out.shape != outshape:
+            raise ValueError(f'out shape {out.shape} != {outshape}')
 
-        func = getattr(
-            API,
-            'yxt_apcf_'
-            f'{API.DTYPES[data.dtype.char]}{API.DTYPES[out.dtype.char]}',
-        )
+        func = _func('yxt_apcf_', data.dtype, out.dtype)
 
         if verbose:
             print('data shape =', data.shape)
@@ -1176,102 +1610,93 @@ class yxt:
 
     def imsd(
         self,
-        data,
+        data: NDArray[Any],
         /,
-        block,
-        bins,
+        block: Sequence[int],
+        bins: int | ArrayLike,
         *,
-        channel=None,
-        out=None,
-        mask=None,
-        mask_mode=None,
-        smooth=0.0,
-        nthreads=0,
-        verbose=False,
-    ):
-        """Compute image mean square displacement.
+        channel: NDArray[Any] | None = None,
+        mask: ArrayLike | None = None,
+        mask_mode: int | None = None,
+        smooth: float = 0.0,
+        nthreads: int = 0,
+        verbose: bool = False,
+        out: NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """Compute image mean square displacement for blocks of image.
 
-        Parameters
-        ----------
-        data : ndarray, shape (y, x, t)
-            Input image time-series.
-        block : sequence of 4 int
-            Block shape and step (ysize, xsize, ystep, xstep).
-        bins : int or ndarray of intp
-            Number of logarithmic time-lag bins, or explicit bin indices.
-        channel : ndarray or None
-            Optional cross-correlation channel.
-        out : ndarray or None
-            Output array of shape (ny, nx, ysize, xsize, nbins). Allocated
-            if None.
-        mask : ndarray of int32 or None
-            Optional spatial mask of shape (y, x).
-        mask_mode : int or None
-            Combination of API.MASK_* flags. Defaults to MASK_ANY|MASK_CLEAR.
-        smooth : float
-            Gaussian smoothing sigma applied before correlation.
-        nthreads : int
-            Number of OpenMP threads (0 = use all available).
-        verbose : bool
-            Print shape and stride information.
+        For each block, the spatio-temporal correlation is computed,
+        centered at (ysize // 2, xsize // 2), and averaged into time-lag
+        bins. Blocks with close to zero intensity are not computed.
 
-        Returns
-        -------
-        out : ndarray, shape (ny, nx, ysize, xsize, nbins)
+        Parameters:
+            data:
+                Image time-series, shape (y, x, >=t).
+            block:
+                Block shape and step (ysize, xsize, ystep, xstep).
+                Block shape must be powers of two and fit into image.
+                Steps must not exceed block shape.
+            bins:
+                Number of single time-lag bins (lags 0 to bins - 1),
+                or increasing upper time-lag bounds of bins.
+                At most ``t // 2``.
+            channel:
+                Second channel to cross-correlate with ``data``.
+                Must have same shape and dtype as ``data``.
+            mask:
+                Spatial mask, shape (y, x).
+                Non-zero values select pixels.
+            mask_mode:
+                Combination of ``IcsDll.MASK_*`` flags defining which blocks
+                are selected by mask.
+                Defaults to :py:attr:`IcsDll.MASK_ANY` combined with
+                :py:attr:`IcsDll.MASK_CLEAR`, which computes blocks
+                containing any selected pixel and zeros others.
+            smooth:
+                Factor for exponential smoothing of binned correlations.
+                Values outside (0, 1) disable smoothing.
+            nthreads:
+                Number of OpenMP threads (0 = use all available).
+            verbose:
+                Print shape and stride information.
+            out:
+                Float32 or float64 output array,
+                shape (ny, nx, ysize, xsize, nbins).
+                By default, allocated as float32.
+
+        Returns:
+            Correlations of blocks, shape (ny, nx, ysize, xsize, nbins),
+            where ``ny = (y - ysize) // ystep + 1``
+            and ``nx = (x - xsize) // xstep + 1``.
 
         """
-        if (
-            data.ndim != 3
-            or data.shape[0] != self.shape[0]
-            or data.shape[1] != self.shape[1]
-        ):
-            raise ValueError('invalid data shape')
+        self._validate(data)
+        channel, channel_strides, mask, mask_strides, mask_mode, block = (
+            self._validate_block_args(data, channel, mask, mask_mode, block)
+        )
 
-        if channel is not None:
-            if channel.shape != data.shape:
-                raise ValueError('invalid channel shape')
-            channel_strides = channel.ctypes.strides
-        else:
-            channel_strides = None
-
-        if mask is not None:
-            if mask.shape[:2] != data.shape[:2]:
-                raise ValueError('invalid mask shape')
-            mask_strides = mask.ctypes.strides
-        else:
-            mask_strides = None
-
-        if mask_mode is None:
-            mask_mode = API.MASK_ANY | API.MASK_CLEAR
-
-        if len(block) != 4:
-            raise ValueError
-
-        try:
+        if isinstance(bins, (int, numpy.integer)):
             nbins = int(bins)
-            bins = None
-        except Exception:
-            nbins = len(bins)
+            cbins = None
+        else:
+            cbins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
+            nbins = cbins.size
 
         outshape = (
-            int((data.shape[0] - block[0]) // block[2] + 1),
-            int((data.shape[1] - block[1]) // block[3] + 1),
-            int(block[0]),
-            int(block[1]),
+            (data.shape[0] - block[0]) // block[2] + 1,
+            (data.shape[1] - block[1]) // block[3] + 1,
+            block[0],
+            block[1],
             nbins,
         )
         if out is None:
-            out = numpy.zeros(shape=outshape, dtype='float32')
-        elif out.ndim != 5 or out.size < product(outshape):
-            raise ValueError('invalid out shape')
+            out = numpy.zeros(shape=outshape, dtype=numpy.float32)
+        elif out.shape != outshape:
+            raise ValueError(f'out shape {out.shape} != {outshape}')
 
-        block = (ctypes.c_ssize_t * 4)(*block)
+        cblock = (ctypes.c_ssize_t * 4)(*block)
 
-        func = getattr(
-            API,
-            'yxt_imsd_'
-            f'{API.DTYPES[data.dtype.char]}{API.DTYPES[out.dtype.char]}',
-        )
+        func = _func('yxt_imsd_', data.dtype, out.dtype)
 
         if verbose:
             print('data shape =', data.shape)
@@ -1290,8 +1715,8 @@ class yxt:
             mask_mode,
             out,
             out.ctypes.strides,
-            block,
-            bins,
+            cblock,
+            cbins,
             nbins,
             smooth,
             nthreads,
@@ -1303,102 +1728,100 @@ class yxt:
 
     def lstics(
         self,
-        data,
+        data: NDArray[Any],
         /,
-        block,
-        lines,
-        bins,
+        block: Sequence[int],
+        lines: ArrayLike,
+        bins: ArrayLike,
         *,
-        channel=None,
-        out=None,
-        mask=None,
-        mask_mode=None,
-        smooth=0.0,
-        nthreads=0,
-        verbose=False,
-    ):
-        """Compute line spatio-temporal image correlation spectroscopy.
+        channel: NDArray[Any] | None = None,
+        mask: ArrayLike | None = None,
+        mask_mode: int | None = None,
+        smooth: float = 0.0,
+        nthreads: int = 0,
+        verbose: bool = False,
+        out: NDArray[Any] | None = None,
+    ) -> NDArray[Any]:
+        """Compute line spatio-temporal correlation for blocks of image.
 
-        Parameters
-        ----------
-        data : ndarray, shape (y, x, t)
-            Input image time-series.
-        block : sequence of 4 int
-            Block shape and step (ysize, xsize, ystep, xstep).
-        lines : ndarray of intp, shape (nlines, linelength, 2)
-            Pixel coordinates of scan lines (from `radial`).
-        bins : ndarray of intp
-            Logarithmically spaced time-lag bin indices.
-        channel : ndarray or None
-            Optional cross-correlation channel.
-        out : ndarray or None
-            Output array of shape (ny, nx, nlines, linelength, nbins).
-            Allocated if None.
-        mask : ndarray of int32 or None
-            Optional spatial mask of shape (y, x).
-        mask_mode : int or None
-            Combination of API.MASK_* flags. Defaults to MASK_ANY|MASK_CLEAR.
-        smooth : float
-            Gaussian smoothing sigma applied before correlation.
-        nthreads : int
-            Number of OpenMP threads (0 = use all available).
-        verbose : bool
-            Print shape and stride information.
+        For each block and line, the spatio-temporal correlation along the
+        line is computed, centered at ``linelength // 2``, and averaged into
+        time-lag bins. Lines with close to zero intensity are not computed.
 
-        Returns
-        -------
-        out : ndarray, shape (ny, nx, nlines, linelength, nbins)
+        Parameters:
+            data:
+                Image time-series, shape (y, x, >=t).
+            block:
+                Block shape and step (ysize, xsize, ystep, xstep).
+                Lines centered at (ysize // 2, xsize // 2) must fit into
+                block. Steps must not exceed block shape.
+            lines:
+                (x, y) pixel offsets of scan lines relative to block center,
+                shape (nlines, linelength, 2).
+                For example, from :py:func:`radial`.
+                Line length must be a power of two and at most half the
+                image width and height. At most 1024 lines.
+            bins:
+                Increasing upper time-lag bounds of bins, at most t // 2.
+                For example, from :py:func:`logbins`.
+            channel:
+                Second channel to cross-correlate with ``data``.
+                Must have same shape and dtype as ``data``.
+            mask:
+                Spatial mask, shape (y, x).
+                Non-zero values select pixels.
+            mask_mode:
+                Combination of ``IcsDll.MASK_*`` flags defining which blocks
+                are selected by mask.
+                Defaults to :py:attr:`IcsDll.MASK_ANY` combined
+                with :py:attr:`IcsDll.MASK_CLEAR`, which computes blocks
+                containing any selected pixel and zeros others.
+            smooth:
+                Factor for exponential smoothing of binned correlations.
+                Values outside (0, 1) disable smoothing.
+            nthreads:
+                Number of OpenMP threads (0 = use all available).
+            verbose:
+                Print shape and stride information.
+            out:
+                Float32 or float64 output array,
+                shape (ny, nx, nlines, linelength, nbins).
+                By default, allocated as float32.
+
+        Returns:
+            Line correlations of blocks,
+            shape (ny, nx, nlines, linelength, nbins),
+            where ``ny = (y - ysize) // ystep + 1``
+            and ``nx = (x - xsize) // xstep + 1``.
 
         """
-        if (
-            data.ndim != 3
-            or data.shape[0] != self.shape[0]
-            or data.shape[1] != self.shape[1]
-        ):
-            raise ValueError('invalid data shape')
+        self._validate(data)
+        channel, channel_strides, mask, mask_strides, mask_mode, block = (
+            self._validate_block_args(data, channel, mask, mask_mode, block)
+        )
 
-        if channel is not None:
-            if channel.shape != data.shape:
-                raise ValueError('invalid channel shape')
-            channel_strides = channel.ctypes.strides
-        else:
-            channel_strides = None
-
-        if mask is not None:
-            if mask.shape[:2] != data.shape[:2]:
-                raise ValueError('invalid mask shape')
-            mask_strides = mask.ctypes.strides
-        else:
-            mask_strides = None
-
-        if mask_mode is None:
-            mask_mode = API.MASK_ANY | API.MASK_CLEAR
-
-        if len(block) != 4:
-            raise ValueError
-
-        nbins = len(bins)
+        lines = numpy.ascontiguousarray(lines, dtype=numpy.intp)
+        if lines.ndim != 3 or lines.shape[2] != 2:
+            raise ValueError(f'invalid lines shape {lines.shape}')
+        bins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
+        nbins = bins.size
 
         outshape = (
-            int((data.shape[0] - block[0]) // block[2] + 1),
-            int((data.shape[1] - block[1]) // block[3] + 1),
-            int(lines.shape[0]),
-            int(lines.shape[1]),
-            int(nbins),
+            (data.shape[0] - block[0]) // block[2] + 1,
+            (data.shape[1] - block[1]) // block[3] + 1,
+            lines.shape[0],
+            lines.shape[1],
+            nbins,
         )
         if out is None:
-            out = numpy.zeros(shape=outshape, dtype='float32')
-        elif out.ndim != 5 or out.size < product(outshape):
-            raise ValueError('invalid out shape')
+            out = numpy.zeros(shape=outshape, dtype=numpy.float32)
+        elif out.shape != outshape:
+            raise ValueError(f'out shape {out.shape} != {outshape}')
 
-        block = (ctypes.c_ssize_t * 4)(*block)
+        cblock = (ctypes.c_ssize_t * 4)(*block)
         lines_shape = (ctypes.c_ssize_t * 3)(*lines.shape)
 
-        func = getattr(
-            API,
-            'yxt_lstics_'
-            f'{API.DTYPES[data.dtype.char]}{API.DTYPES[out.dtype.char]}',
-        )
+        func = _func('yxt_lstics_', data.dtype, out.dtype)
 
         if verbose:
             print('data shape =', data.shape)
@@ -1420,7 +1843,7 @@ class yxt:
             out.ctypes.strides,
             lines,
             lines_shape,
-            block,
+            cblock,
             bins,
             nbins,
             smooth,
@@ -1432,20 +1855,43 @@ class yxt:
         return out
 
 
-xyt = yxt  # backward compatibility
-
-
 def yxt_ipcf(
-    data,
+    data: NDArray[Any],
     /,
     *,
-    radius=4,
-    nbins=32,
-    smooth=0.7,
-    threshold=0.0,
-    nthreads=0,
-):
-    """Simplified image pair correlation function."""
+    radius: int = 4,
+    nbins: int = 32,
+    smooth: float = 0.7,
+    threshold: float = 0.0,
+    nthreads: int = 0,
+) -> tuple[NDArray[Any], NDArray[numpy.intp], NDArray[numpy.intp]]:
+    """Return pair correlation functions of pixels and neighbors on circle.
+
+    Simplified interface to :py:meth:`yxt.ipcf` using :py:func:`circle`
+    and :py:func:`logbins`.
+
+    Parameters:
+        data:
+            Image time-series, shape (y, x, t).
+            The time axis is truncated to a power of two.
+        radius:
+            Radius of circle of neighbor offsets in pixels.
+        nbins:
+            Maximum number of logarithmically spaced time-lag bins.
+        smooth:
+            Factor for exponential smoothing of binned correlations.
+            Values outside (0, 1) disable smoothing.
+        threshold:
+            Pixels with mean intensity less than or equal to this value
+            are skipped.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+
+    Returns:
+        Pair correlation functions, shape (y', x', npoints, nbins),
+        time-lag bins, and (x, y) neighbor offsets.
+
+    """
     # make time axis last dimension
     # if data.shape[0] > 8 * data.shape[2]:
     #     data = numpy.moveaxis(data, 0, -1)
@@ -1474,15 +1920,37 @@ def yxt_ipcf(
 
 
 def yxt_apcf(
-    data,
+    data: NDArray[Any],
     /,
     *,
-    nbins=256,
-    autocorr=True,
-    smooth=0.7,
-    nthreads=0,
-):
-    """Simplified airy detector pair correlation."""
+    nbins: int = 256,
+    autocorr: bool = True,
+    smooth: float = 0.7,
+    nthreads: int = 0,
+) -> tuple[NDArray[Any], NDArray[numpy.intp]]:
+    """Return pair correlation functions of Airy detector elements.
+
+    Simplified interface to :py:meth:`yxt.apcf` using :py:func:`logbins`.
+
+    Parameters:
+        data:
+            Detector element time series, shape (ndet, t).
+            The time axis is truncated to a power of two.
+        nbins:
+            Maximum number of logarithmically spaced time-lag bins.
+        autocorr:
+            Include autocorrelations.
+        smooth:
+            Factor for exponential smoothing of binned correlations.
+            Values outside (0, 1) disable smoothing.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+
+    Returns:
+        Pair correlation functions, shape (ndet, ndet, nbins)
+        or (ndet, ndet - 1, nbins), and time-lag bins.
+
+    """
     width, ntimes = data.shape
 
     # truncate time axis to power of two
@@ -1500,31 +1968,81 @@ def yxt_apcf(
 
 
 def yxt_imsd(
-    data,
+    data: NDArray[Any],
     /,
     *,
-    block=(32, 32, 4, 4),
-    bins=16,
-    smooth=0.0,
-    nthreads=0,
-):
-    """Simplified image mean square displacement."""
+    block: Sequence[int] = (32, 32, 4, 4),
+    bins: int | ArrayLike = 16,
+    smooth: float = 0.0,
+    nthreads: int = 0,
+) -> NDArray[Any]:
+    """Return image mean square displacement correlations of blocks.
+
+    Simplified interface to :py:meth:`yxt.imsd`.
+
+    Parameters:
+        data:
+            Image time-series, shape (y, x, t).
+            The time axis is truncated to a power of two.
+        block:
+            Block shape and step (ysize, xsize, ystep, xstep).
+        bins:
+            Number of single time-lag bins (lags 0 to bins - 1),
+            or increasing upper time-lag bounds of bins.
+        smooth:
+            Factor for exponential smoothing of binned correlations.
+            Values outside (0, 1) disable smoothing.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+
+    Returns:
+        Correlations of blocks, shape (ny, nx, ysize, xsize, nbins).
+
+    """
     with yxt(data.shape) as handle:
         return handle.imsd(data, block, bins, smooth=smooth, nthreads=nthreads)
 
 
 def yxt_lstics(
-    data,
+    data: NDArray[Any],
     /,
     *,
-    block=(16, 16, 1, 1),
-    nlines=16,
-    linelength=8,
-    nbins=16,
-    smooth=0.0,
-    nthreads=0,
-):
-    """Simplified line spatio temporal image correlation spectroscopy."""
+    block: Sequence[int] = (16, 16, 1, 1),
+    nlines: int = 16,
+    linelength: int = 8,
+    nbins: int = 16,
+    smooth: float = 0.0,
+    nthreads: int = 0,
+) -> tuple[NDArray[Any], NDArray[numpy.intp], NDArray[numpy.intp]]:
+    """Return line spatio-temporal correlations of blocks along radial lines.
+
+    Simplified interface to :py:meth:`yxt.lstics` using :py:func:`radial`
+    and :py:func:`logbins`.
+
+    Parameters:
+        data:
+            Image time-series, shape (y, x, t).
+            The time axis is truncated to a power of two.
+        block:
+            Block shape and step (ysize, xsize, ystep, xstep).
+        nlines:
+            Number of radial lines starting at block center.
+        linelength:
+            Number of pixels per line. Must be a power of two.
+        nbins:
+            Maximum number of logarithmically spaced time-lag bins.
+        smooth:
+            Factor for exponential smoothing of binned correlations.
+            Values outside (0, 1) disable smoothing.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+
+    Returns:
+        Line correlations of blocks,
+        shape (ny, nx, nlines, linelength, nbins),
+        time-lag bins, and (x, y) line offsets.
+
+    """
     _height, _width, ntimes = data.shape
 
     # truncate time axis to power of two
@@ -1543,57 +2061,72 @@ def yxt_lstics(
     return result, bins, lines
 
 
-def yxt_subtract_immobile(a, /, *, nthreads=0):
-    """Subtract immobile fraction from (y, x, t) image time-series.
+def yxt_subtract_immobile(
+    data: NDArray[Any],
+    /,
+    *,
+    nthreads: int = 0,
+) -> None:
+    """Subtract immobile fraction from image time-series in place.
 
-    Modifies `a` in place by removing the time-averaged (immobile) component
-    from each pixel.
+    Subtract the temporal mean of each pixel and add the mean of the whole
+    time-series. Results are rounded and clipped to the integer range.
+
+    Parameters:
+        data:
+            Image time-series, shape (y, x, t).
+            Integer dtype (int16, uint16, or int32).
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
 
     """
-    if a.ndim != 3:
+    if data.ndim != 3:
         raise ValueError('input must be three dimensional')
-    func = getattr(API, f'yxt_subtract_immobile_{API.DTYPES[a.dtype.char]}')
-    status = func(a, a.ctypes.shape, a.ctypes.strides, nthreads)
+    func = _func('yxt_subtract_immobile_', data.dtype)
+    status = func(data, data.ctypes.shape, data.ctypes.strides, nthreads)
     if status:
         raise IcsError(func, status)
 
 
 def yxt_correct_bleaching(
-    a,
+    data: NDArray[Any],
     /,
-    smooth,
+    smooth: float,
     *,
-    nthreads=0,
-):
-    """Correct photo-bleaching in (y, x, t) image time-series.
+    nthreads: int = 0,
+) -> NDArray[numpy.float64]:
+    """Correct photo-bleaching in image time-series in place.
 
-    Normalizes each pixel's time trace to remove the slow exponential decay
-    due to photo-bleaching. Modifies `a` in place.
+    For each pixel, subtract the exponentially smoothed time series,
+    scale by the square root of the ratio of the mean to the smoothed
+    value to equalize variance, and add the mean.
+    Depending on ``smooth``, samples at the beginning and end of the time
+    series should be discarded.
 
-    Parameters
-    ----------
-    a : ndarray, shape (y, x, t)
-        Image time-series (integer dtype: int16, uint16, or int32).
-    smooth : float
-        Gaussian smoothing sigma applied to bleaching curve before
-        correction.
-    nthreads : int
-        Number of OpenMP threads (0 = use all available).
+    Parameters:
+        data:
+            Image time-series, shape (y, x, t).
+            Integer dtype (int16, uint16, or int32).
+        smooth:
+            Factor for forward-backward exponential smoothing of time series
+            (0 < smooth < 1).
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
 
-    Returns
-    -------
-    out : ndarray of float64, shape (y, x)
-        Estimated bleaching correction factor per pixel.
+    Returns:
+        Mean intensity of each pixel along time axis, shape (y, x).
 
     """
-    if a.ndim != 3:
+    if data.ndim != 3:
         raise ValueError('input must be three dimensional')
-    func = getattr(API, f'yxt_correct_bleaching_{API.DTYPES[a.dtype.char]}')
-    out = numpy.empty(a.shape[:2], 'float64')
+    if not 0.0 < smooth < 1.0:
+        raise ValueError(f'smooth {smooth} not in range (0, 1)')
+    func = _func('yxt_correct_bleaching_', data.dtype)
+    out = numpy.zeros(data.shape[:2], numpy.float64)
     status = func(
-        a,
-        a.ctypes.shape,
-        a.ctypes.strides,
+        data,
+        data.ctypes.shape,
+        data.ctypes.strides,
         out,
         out.ctypes.strides,
         smooth,
@@ -1605,49 +2138,53 @@ def yxt_correct_bleaching(
 
 
 def yxt_dft(
-    data,
+    data: NDArray[Any],
     /,
     *,
-    samples=5,
-    nthreads=0,
-    asimages=True,
-):
-    """Compute 1D DFTs at fixed set of frequencies for each pixel.
+    samples: int = 5,
+    nthreads: int = 0,
+    asimages: bool = True,
+) -> NDArray[Any]:
+    """Return first coefficients of DFT along time axis of each pixel.
 
-    Evaluates the Goertzel DFT at `samples` logarithmically spaced frequencies
-    along the time axis of a (y, x, t) image time-series.
+    Return the unnormalized DC component (sum over time) followed by the
+    real and imaginary parts of the next Fourier coefficients:
+    Fdc, F1real, F1imag, F2real, F2imag, ...
 
-    Parameters
-    ----------
-    data : ndarray, shape (y, x, t)
-        Input image time-series.
-    samples : int
-        Number of frequency components to compute.
-    nthreads : int
-        Number of OpenMP threads (0 = use all available).
-    asimages : bool
-        If True (default), return shape (samples, y, x) so each frequency
-            is separate image plane. If False, return shape (y, x, samples).
-    -------
-    result : ndarray, shape (samples, y, x) or (y, x, samples)
+    Parameters:
+        data:
+            Image time-series, shape (y, x, t).
+            The size of the time axis must be a power of two.
+        samples:
+            Number of values to return. Must be less than or equal to t + 1.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+        asimages:
+            Return shape (samples, y, x) so each value is separate image plane.
+            If ``False``, return shape (y, x, samples).
+
+    Returns:
+        DFT coefficients, shape (samples, y, x) or (y, x, samples).
+        Float64 for float64 and int32 input, else float32.
 
     """
     if data.ndim != 3:
         raise ValueError('input must be three dimensional')
 
     shape = data.shape
-    odtype = 'float64' if data.dtype.char in 'dl' else 'float32'
+    dtype = (
+        numpy.float64
+        if API.DTYPES.get(data.dtype.char) in {'d', 'i'}
+        else numpy.float32
+    )
     if asimages:
         outshape = samples, shape[0], shape[1]
     else:
         outshape = shape[0], shape[1], samples
-    result = numpy.zeros(outshape, dtype=odtype)
+    result = numpy.zeros(outshape, dtype=dtype)
     out = numpy.moveaxis(result, 0, -1) if asimages else result
 
-    func = getattr(
-        API,
-        f'yxt_dft_{API.DTYPES[data.dtype.char]}{API.DTYPES[numpy.dtype(odtype).char]}',
-    )
+    func = _func('yxt_dft_', data.dtype, dtype)
 
     status = func(
         data,
@@ -1664,49 +2201,58 @@ def yxt_dft(
 
 
 def zyx_deconv(
-    image,
-    psf,
+    image: NDArray[Any],
+    psf: NDArray[Any],
     /,
     *,
-    iterations=10,
-    dtype='f4',
-    mode=0,
-    nthreads=0,
-):
-    """Deconvolve 3D image with point spread function.
+    iterations: int = 10,
+    dtype: DTypeLike | None = None,
+    mode: int = 0,
+    nthreads: int = 0,
+) -> NDArray[Any]:
+    """Return 3D image deconvolved with point spread function.
 
-    Parameters
-    ----------
-    image : ndarray, shape (z, y, x)
-        Input 3D image volume.
-    psf : ndarray, shape (z, y, x)
-        Point spread function; must have same dtype as `image`.
-    iterations : int
-        Number of deconvolution iterations.
-    dtype : str or dtype
-        Output dtype. Defaults to float32.
-    mode : int
-        Algorithm and options. Use API.ICS_DECONV_RICHARDSON_LUCY (default)
-        or API.ICS_DECONV_WIENER. Combine with API.ICS_DECONV_NOPAD to skip
-        zero-padding.
-    nthreads : int
-        Number of OpenMP threads (0 = use all available).
+    Use the Richardson-Lucy algorithm with the image as initial estimate.
+    The image is zero-padded to twice the next power of two in each
+    dimension, or to the next power of two with
+    :py:attr:`IcsDll.ICS_DECONV_NOPAD`.
 
-    Returns
-    -------
-    out : ndarray, shape (z, y, x)
+    Parameters:
+        image:
+            Image volume, shape (z, y, x).
+            Float32, float64, or uint16.
+        psf:
+            Point spread function centered at shape // 2, shape (z, y, x).
+            Must have same dtype as ``image``, a positive sum, and not be
+            larger than the padded image. Normalized to unit sum.
+        iterations:
+            Number of Richardson-Lucy iterations.
+        dtype:
+            Output dtype.
+            Must be float64 for float64 input, else float32 (default).
+        mode:
+            Algorithm and options.
+            :py:attr:`IcsDll.ICS_DECONV_RICHARDSON_LUCY` (default).
+            :py:attr:`IcsDll.ICS_DECONV_WIENER` is not implemented.
+            Combine with :py:attr:`IcsDll.ICS_DECONV_NOPAD` to reduce
+            padding.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+
+    Returns:
+        Deconvolved image, shape (z, y, x).
 
     """
     if image.ndim != 3 or psf.ndim != 3:
         raise ValueError('input must be three dimensional')
+    if psf.dtype != image.dtype:
+        raise ValueError(f'psf dtype {psf.dtype} != image {image.dtype}')
+    if dtype is None:
+        dtype = numpy.float64 if image.dtype.char == 'd' else numpy.float32
 
     out = numpy.zeros(image.shape, dtype=dtype)
 
-    func = getattr(
-        API,
-        'zyx_deconv_'
-        f'{API.DTYPES[image.dtype.char]}{API.DTYPES[out.dtype.char]}',
-    )
+    func = _func('zyx_deconv_', image.dtype, out.dtype)
 
     status = func(
         image,
@@ -1728,62 +2274,121 @@ def zyx_deconv(
 
 
 def ipcf_nlsp_1dpcf(
-    ipcf,
-    times,
-    distances,
-    args,
+    ipcf: NDArray[numpy.float32],
+    times: ArrayLike,
+    distances: ArrayLike,
+    guess: ArrayLike,
     *,
-    bounds=None,
-    ix=None,
-    ifx=None,
-    status=None,
-    settings=None,
-    average=False,
-    nthreads=0,
-):
-    """Fit diffusion to results of ipcf analysis."""
-    if ipcf.ndim != 4:
-        raise ValueError
+    bounds: ArrayLike | None = None,
+    ix: NDArray[Any] | Literal[False] | None = None,
+    ifx: NDArray[Any] | Literal[False] | None = None,
+    status: NDArray[Any] | Literal[False] | None = None,
+    settings: ArrayLike | None = None,
+    average: bool = False,
+    nthreads: int = 0,
+) -> tuple[
+    NDArray[numpy.float32] | None,
+    NDArray[numpy.float32] | None,
+    NDArray[numpy.float32] | None,
+]:
+    """Return diffusion model fitted to pair correlation functions.
+
+    Fit the 1D pair correlation function model of :py:class:`nlsp` to each
+    curve of the output of :py:meth:`yxt.ipcf`, excluding the first and
+    last bins. Curves starting with NaN are skipped. Outputs of skipped or
+    failed fits are not modified.
+
+    Parameters:
+        ipcf:
+            Float32 pair correlation functions, shape (y, x, npoints, nbins).
+        times:
+            Times of bins, length nbins.
+            For example, from :py:func:`bins2times`.
+        distances:
+            Distances of points from origin, length npoints.
+            If ``average``, the mean of squared distances is used.
+        guess:
+            Initial guess of DC and D, followed by constant squared
+            beam waist w2, length 3.
+        bounds:
+            Lower and upper bounds of DC and D,
+            (DClower, DCupper, Dlower, Dupper).
+            By default, the problem is solved without constraints.
+        ix:
+            Output array for solutions (DC, D),
+            shape (y, x, npoints or 1, 2).
+            Allocated by default. Not calculated if ``False``.
+        ifx:
+            Output array for fitted functions,
+            shape (y, x, npoints or 1, nbins).
+            Allocated by default. Not calculated if ``False``.
+        status:
+            Output array for number of iterations, stop criterion, initial
+            residual, and final residual, shape (y, x, npoints or 1, 4).
+            Allocated by default. Not calculated if ``False``.
+        settings:
+            Solver settings: iter1, iter2, eps[6], eps_jac, and rs.
+            Length 10. See :py:meth:`nlsp.set`.
+        average:
+            Average points before fitting.
+        nthreads:
+            Number of OpenMP threads (0 = use all available).
+
+    Returns:
+        Output arrays ``ix``, ``ifx``, and ``status``, or ``None`` for
+        arrays not calculated.
+
+    """
+    if ipcf.ndim != 4 or ipcf.shape[3] < 3:
+        raise ValueError(f'invalid ipcf shape {ipcf.shape}')
 
     dtype = ipcf.dtype
 
-    func = getattr(API, f'ipcf_nlsp_1dpcf_{API.DTYPES[dtype.char]}')
+    func = _func('ipcf_nlsp_1dpcf_', dtype)
 
-    args = numpy.array(args, dtype=dtype)
+    def asarray(
+        arg: ArrayLike,
+        size: int,
+        name: str,
+    ) -> NDArray[numpy.float32]:
+        arg = numpy.ascontiguousarray(arg, dtype=dtype).reshape(-1)
+        if arg.size != size:
+            raise ValueError(f'{name} size {arg.size} != {size}')
+        return arg
+
+    times = asarray(times, ipcf.shape[3], 'times')
+    guess = asarray(guess, 3, 'guess')
     if bounds is not None:
-        bounds = numpy.array(bounds, dtype=dtype)
-
+        bounds = asarray(bounds, 4, 'bounds')
     if settings is not None:
-        settings = numpy.array(settings, dtype=dtype)
+        settings = asarray(settings, 10, 'settings')
 
     npoints = 1 if average else ipcf.shape[2]
     ifxshape = ipcf.shape[0], ipcf.shape[1], npoints, ipcf.shape[3]
     ixshape = ipcf.shape[0], ipcf.shape[1], npoints, 2
     statusshape = ipcf.shape[0], ipcf.shape[1], npoints, 4
 
-    if ix is None:
-        ix = numpy.zeros(shape=ixshape, dtype=dtype)
-    elif ix is False:
-        ix = None
-    elif ix.ndim != 4 or ix.size < product(ixshape):
-        raise ValueError
+    def output(
+        arr: NDArray[Any] | Literal[False] | None,
+        shape: tuple[int, ...],
+        name: str,
+    ) -> NDArray[numpy.float32] | None:
+        if arr is None:
+            return numpy.zeros(shape=shape, dtype=dtype)
+        if arr is False:
+            return None
+        if arr.shape != shape or arr.dtype != dtype:
+            raise ValueError(f'invalid {name} shape or dtype')
+        return arr
 
-    if ifx is None:
-        ifx = numpy.zeros(shape=ifxshape, dtype=dtype)
-    elif ifx is False:
-        ifx = None
-    elif ifx.ndim != len(ifxshape) or ifx.size < product(ifxshape):
-        raise ValueError
+    ix = output(ix, ixshape, 'ix')
+    ifx = output(ifx, ifxshape, 'ifx')
+    status = output(status, statusshape, 'status')
 
-    if status is None:
-        status = numpy.zeros(shape=statusshape, dtype=dtype)
-    elif status is False:
-        status = None
-    elif status.ndim != len(statusshape) or status.size < product(statusshape):
-        raise ValueError
-
-    distances = numpy.array(distances, dtype=dtype).reshape(-1)
+    distances = asarray(distances, ipcf.shape[2], 'distances')
     distances = distances * distances
+    if average:
+        distances = numpy.array([distances.mean()], dtype=dtype)
 
     ret = func(
         ipcf,
@@ -1791,7 +2396,7 @@ def ipcf_nlsp_1dpcf(
         ipcf.ctypes.strides,
         times,
         distances,
-        args,
+        guess,
         bounds,
         ix,
         None if ix is None else ix.ctypes.strides,
@@ -1809,11 +2414,28 @@ def ipcf_nlsp_1dpcf(
     return ix, ifx, status
 
 
-def points2distances(points, /, pixelsize, *, dtype='float32'):
-    """Return distances from points on integer grid."""
-    func = getattr(
-        API, f'points2distances_{API.DTYPES[numpy.dtype(dtype).char]}'
-    )
+def points2distances(
+    points: ArrayLike,
+    /,
+    pixelsize: float,
+    *,
+    dtype: DTypeLike = 'float32',
+) -> NDArray[Any]:
+    """Return Euclidean distances of integer points from origin.
+
+    Parameters:
+        points:
+            (x, y) integer coordinates, shape (npoints, 2).
+        pixelsize:
+            Size of a pixel in physical units.
+        dtype:
+            Data type of returned distances, float32 or float64.
+
+    """
+    func = _func('points2distances_', dtype)
+    points = numpy.ascontiguousarray(points, dtype=numpy.intp)
+    if points.ndim != 2 or points.shape[1] != 2:
+        raise ValueError(f'invalid points shape {points.shape}')
     distances = numpy.zeros(points.shape[0], dtype)
     ret = func(points, points.shape[0], pixelsize, distances)
     if ret == -1.0:
@@ -1821,11 +2443,38 @@ def points2distances(points, /, pixelsize, *, dtype='float32'):
     return distances
 
 
-def radial(nlines, length, /, *, mode='radius', offset=None):
-    """Return integer coordinates of line segments through center of circle."""
+def radial(
+    nlines: int,
+    length: int,
+    /,
+    *,
+    mode: str | int = 'radius',
+    offset: ArrayLike | None = None,
+) -> NDArray[numpy.intp]:
+    """Return (x, y) integer coordinates of radial lines.
+
+    Lines are evenly spaced by angle and sampled at one pixel steps.
+    Radius lines start at the center. Diameter lines are centered on it.
+
+    Parameters:
+        nlines:
+            Number of lines.
+        length:
+            Number of points per line.
+        mode:
+            Type of lines.
+            :py:attr:`IcsDll.RADIUS` or :py:attr:`IcsDll.DIAMETER`,
+            or ``'radius'`` or ``'diameter'``.
+        offset:
+            (x, y) coordinates of center. Defaults to (0, 0).
+
+    Returns:
+        Coordinates, shape (nlines, length, 2).
+
+    """
     if nlines < 1 or length < 1:
         raise ValueError('invalid nbins or length')
-    points = numpy.zeros((nlines, length, 2), dtype='intp')
+    points = numpy.zeros((nlines, length, 2), dtype=numpy.intp)
     mode = {
         API.RADIUS: API.RADIUS,
         API.DIAMETER: API.DIAMETER,
@@ -1833,9 +2482,9 @@ def radial(nlines, length, /, *, mode='radius', offset=None):
         'diameter': API.DIAMETER,
     }[mode]
     if offset is None:
-        offset = numpy.zeros(2, 'double')
+        offset = numpy.zeros(2, numpy.float64)
     else:
-        offset = numpy.array(offset).astype('double')
+        offset = numpy.array(offset).astype(numpy.float64)
         if offset.size < 2:
             raise ValueError('invalid offset')
     status = API.radial(points, nlines, length, offset, mode)
@@ -1844,24 +2493,60 @@ def radial(nlines, length, /, *, mode='radius', offset=None):
     return points
 
 
-def circle(radius, /, npoints=0):
-    """Return (x, y) integer coordinates of points on circle."""
+def circle(
+    radius: int,
+    /,
+    *,
+    npoints: int = 0,
+) -> NDArray[numpy.intp]:
+    """Return (x, y) integer coordinates of points on circle around origin.
+
+    Points are evenly spaced by angle and rounded to integers.
+    They may contain duplicates.
+
+    Parameters:
+        radius:
+            Radius of circle in pixels.
+        npoints:
+            Number of points.
+            If ``0`` or less, ``4 * round(sqrt(2) * radius)``
+            points are returned.
+
+    Returns:
+        Coordinates, shape (npoints, 2).
+
+    """
     if npoints <= 0:
         npoints = API.circle(radius, None, 0)
-    points = numpy.zeros((npoints, 2), 'intp')
+    points = numpy.zeros((npoints, 2), numpy.intp)
     if npoints == 0:
-        return points  # TODO: passing empty array to API causes random crash
+        return points
     ret = API.circle(radius, points, npoints)
     if ret < 0:
         raise IcsError(API.circle, ret)
     return points
 
 
-def logbins(size, nbins):
-    """Return logarithmically spaced integer bin indices up to size."""
+def logbins(
+    size: int,
+    nbins: int,
+    /,
+) -> NDArray[numpy.intp]:
+    """Return logarithmically spaced upper time-lag bounds of bins.
+
+    Bins start at 1 and end at ``size``. Duplicate values are removed,
+    so fewer than ``nbins`` values may be returned.
+
+    Parameters:
+        size:
+            Largest bin bound. Must be greater than 2.
+        nbins:
+            Maximum number of bins. Must be greater than 2.
+
+    """
     if nbins < 1:
         raise ValueError('invalid nbins')
-    bins = numpy.zeros(nbins, 'intp')
+    bins = numpy.zeros(nbins, numpy.intp)
     nbins = API.logbins(size, nbins, bins)
     if nbins < 0:
         raise IcsError(API.logbins, nbins)
@@ -1870,9 +2555,26 @@ def logbins(size, nbins):
     return bins
 
 
-def bins2times(bins, frametime, *, dtype='float32'):
-    """Return times from bins."""
-    func = getattr(API, f'bins2times_{API.DTYPES[numpy.dtype(dtype).char]}')
+def bins2times(
+    bins: ArrayLike,
+    frametime: float,
+    *,
+    dtype: DTypeLike = 'float32',
+) -> NDArray[Any]:
+    """Return mean time lag of each bin.
+
+    Parameters:
+        bins:
+            Increasing upper time-lag bounds of bins.
+            At least two bins.
+        frametime:
+            Time between frames.
+        dtype:
+            Data type of returned times, float32 or float64.
+
+    """
+    func = _func('bins2times_', dtype)
+    bins = numpy.ascontiguousarray(bins, dtype=numpy.intp)
     times = numpy.zeros(bins.shape[0], dtype)
     status = func(bins, bins.shape[0], frametime, times)
     if status < 0:
@@ -1880,13 +2582,36 @@ def bins2times(bins, frametime, *, dtype='float32'):
     return times
 
 
-def nextpow2(n, /):
-    """Return next power of 2."""
-    return API.nextpow2_q(n)
+def nextpow2(n: int, /) -> int:
+    """Return smallest power of two greater than or equal to n."""
+    return int(API.nextpow2_q(n))
 
 
-def numpy_correlate(a, b, /, *, mode=0, axes=None):
-    """Return cross-correlation using numpy.fft.fftn."""
+def numpy_correlate(
+    a: NDArray[Any],
+    b: NDArray[Any],
+    /,
+    *,
+    mode: int = 0,
+    axes: Sequence[int] | bool | None = None,
+) -> NDArray[numpy.floating[Any]]:
+    """Return cross-correlation using ``numpy.fft.fftn``.
+
+    Reference implementation of :py:meth:`rfftnd.crosscorrelate`.
+
+    Parameters:
+        a:
+            First input array.
+        b:
+            Second input array, same shape as ``a``.
+        mode:
+            Combination of ``IcsDll.MODE_*`` flags.
+            Only :py:attr:`IcsDll.MODE_FCS` is used.
+        axes:
+            Axes to shift for centering zero lag.
+            ``None`` shifts all axes. ``False`` or empty disables shifting.
+
+    """
     a = numpy.fft.fftn(a)
     b = numpy.fft.fftn(b)
     index = (0,) * a.ndim
@@ -1901,29 +2626,40 @@ def numpy_correlate(a, b, /, *, mode=0, axes=None):
     return a
 
 
-def numpy_correlate1d(a, b, /, *, mode=0, axes=None):
-    """Return cross-correlation using numpy.fft.rfft."""
+def numpy_correlate1d(
+    a: NDArray[Any],
+    b: NDArray[Any],
+    /,
+    *,
+    mode: int = 0,
+    axes: Sequence[int] | bool | None = None,
+) -> NDArray[numpy.floating[Any]]:
+    """Return 1D cross-correlation using ``numpy.fft.rfft``.
+
+    Reference implementation of :py:meth:`rfftnd.crosscorrelate`.
+
+    Parameters:
+        a:
+            First 1D input array.
+        b:
+            Second 1D input array, same shape as ``a``.
+        mode:
+            Combination of ``API.MODE_*`` flags.
+            Only :py:attr:`IcsDll.MODE_FCS` is used.
+        axes:
+            Axes to shift for centering zero lag.
+            ``None`` shifts all axes. ``False`` or empty disables shifting.
+
+    """
     n = a.size
     a = numpy.fft.rfft(a)
     b = numpy.fft.rfft(b)
     scale = a[0].real * b[0].real / n
     a *= b.conj()
-    a = numpy.fft.irfft(a).real
+    a = numpy.fft.irfft(a, n)
     if axes or axes is None:
         a = numpy.fft.fftshift(a, axes)
     if mode & API.MODE_FCS:
         a /= scale
         a -= 1.0
     return a
-
-
-def product(iterable, /):
-    """Return product of sequence of numbers."""
-    prod = 1
-    for i in iterable:
-        prod *= int(i)
-    return prod
-
-
-# mypy: allow-untyped-defs, allow-untyped-calls
-# mypy: disable-error-code="attr-defined"
