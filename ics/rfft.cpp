@@ -1,15 +1,45 @@
-/* rfft.cpp
+/**
+ * @file rfft.cpp
+ * @brief Implementation of the rfft1d, rfft2d, and rfft3d classes.
+ *
+ * The rfft#d classes implement 1D, 2D, and 3D auto- and cross-correlation
+ * using the Intel MKL library.
+ */
 
-Implementation of the rfft1d, rfft2d, and rfft3d classes for the ICS library.
-
-The rfft#d classes implement 1D, 2D, and 3D auto- and cross-correlation using
-the Intel MKL library.
-
+/*
 Copyright (c) 2016-2026, Christoph Gohlke
-This source code is distributed under the BSD 3-Clause license.
+All rights reserved.
 
-Refer to the header file 'ics.h' for documentation and license.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+
+/*
+Any code or documentation derived from this source or its documentation,
+including ports, translations, and reimplementations, whether produced by
+humans or AI, MUST retain the above copyright notice and the license text.
 */
 
 #include <cmath>
@@ -18,9 +48,15 @@ Refer to the header file 'ics.h' for documentation and license.
 #include "ics.h"
 #include "ics.hpp"
 
-/** rfft1d C++ API **/
+/* rfft1d C++ API */
 
-/* Class constructor */
+/**
+ * @brief Construct rfft1d instance.
+ * @param[in] shape0 Size of data. Must be a power of 2 greater than 1.
+ * @param[in] mode Combination of ICS_MODE_* and ICS_AXIS0 flags.
+ *     If ICS_MODE_CC is set, allocate cross correlation buffer.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 rfft1d::rfft1d(const ssize_t shape0, const int mode)
 {
     if ((shape0 < 2) || (shape0 > INT32_MAX - 2) || !ispow2(shape0)) {
@@ -38,7 +74,7 @@ rfft1d::rfft1d(const ssize_t shape0, const int mode)
     alloc_();
 
     // initialize MKL FFT descriptor for inplace 1D real DFT
-    MKL_LONG status;
+    int status;
     try {
         status = DftiCreateDescriptor(
             &dfti_handle_, DFTI_DOUBLE, DFTI_REAL, 1, (MKL_LONG)n0_);
@@ -69,7 +105,7 @@ rfft1d::rfft1d(const ssize_t shape0, const int mode)
     }
 }
 
-/* Class destructor */
+/** @brief Destruct rfft1d instance and release buffers and descriptor. */
 rfft1d::~rfft1d()
 {
     free_();
@@ -80,7 +116,10 @@ rfft1d::~rfft1d()
     }
 }
 
-/* Allocate internal buffers */
+/**
+ * @brief Allocate internal buffers.
+ * @throws int ICS_MEMORY_ERROR.
+ */
 void
 rfft1d::alloc_()
 {
@@ -98,7 +137,7 @@ rfft1d::alloc_()
     }
 }
 
-/* Free internal buffers */
+/** @brief Free internal buffers. */
 void
 rfft1d::free_()
 {
@@ -111,11 +150,23 @@ rfft1d::free_()
     b_ = NULL;
 }
 
-/* 1D auto correlation */
+/**
+ * @brief Autocorrelate 1D data.
+ *
+ * If ICS_MODE_FCS is set, the result is normalized according to FCS:
+ * G = corr(data, data) / sum(data)^2 - 1. Else the result is divided by
+ * the number of samples. The result is centered unless ICS_AXIS0 is set.
+ *
+ * @param[in] data Input array of shape0 items.
+ * @param[out] out Output array of shape0 items.
+ * @param[in] strides Byte stride of data. If NULL, data is contiguous.
+ * @throws int ICS_VALUE_ERROR if data or out are NULL.
+ */
 template <typename Ti, typename To>
 void
 rfft1d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
 {
+    suma_ = 0.0;
     copy_input_(a_, data, strides);
     DftiComputeForward(dfti_handle_, a_);
     const double sum = a_[0];
@@ -132,7 +183,19 @@ rfft1d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
     }
 }
 
-/* 1D cross correlation */
+/**
+ * @brief Cross-correlate 1D data.
+ *
+ * Normalization and centering are the same as in autocorrelate().
+ *
+ * @param[in] data0 First input array of shape0 items.
+ *     If NULL, reuse the DFT of data0 from the previous call.
+ * @param[in] data1 Second input array of shape0 items.
+ * @param[out] out Output array of shape0 items.
+ * @param[in] strides0 Byte stride of data0. If NULL, data0 is contiguous.
+ * @param[in] strides1 Byte stride of data1. If NULL, data1 is contiguous.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 template <typename Ti, typename To>
 void
 rfft1d::crosscorrelate(
@@ -156,6 +219,10 @@ rfft1d::crosscorrelate(
         DftiComputeForward(dfti_handle_, a_);
         suma_ = a_[0];
     }
+    else if (suma_ == 0.0) {
+        // a_ does not contain DFT of previous data0
+        throw ICS_VALUE_ERROR;
+    }
 
     copy_input_(b_, data1, strides1);
     DftiComputeForward(dfti_handle_, b_);
@@ -173,7 +240,13 @@ rfft1d::crosscorrelate(
     }
 }
 
-/* Copy input array to internal buffer */
+/**
+ * @brief Copy input array to internal buffer.
+ * @param[out] a Internal buffer.
+ * @param[in] data Input array of shape0 items.
+ * @param[in] strides Byte stride of data. If NULL, data is contiguous.
+ * @throws int ICS_VALUE_ERROR if data is NULL.
+ */
 template <typename T>
 void
 rfft1d::copy_input_(double *a, const T *data, const ssize_t *strides)
@@ -198,7 +271,14 @@ rfft1d::copy_input_(double *a, const T *data, const ssize_t *strides)
     }
 }
 
-/* Shift and scale internal buffer to output array */
+/**
+ * @brief Shift and scale internal buffer to output array.
+ * @param[out] out Contiguous output array of shape0 items.
+ * @param[in] a Internal buffer.
+ * @param[in] scale Factor to multiply values with.
+ * @param[in] offset Value to add to scaled values.
+ * @throws int ICS_VALUE_ERROR if out is NULL.
+ */
 template <typename T>
 void
 rfft1d::copy_output_(
@@ -220,9 +300,18 @@ rfft1d::copy_output_(
     }
 }
 
-/** rfft2d C++ API **/
+/* rfft2d C++ API */
 
-/* Class constructor */
+/**
+ * @brief Construct rfft2d instance.
+ * @param[in] shape0 Size of data in first dimension.
+ *     Must be a power of 2 greater than 1.
+ * @param[in] shape1 Size of data in second dimension.
+ *     Must be a power of 2 greater than 1.
+ * @param[in] mode Combination of ICS_MODE_* and ICS_AXIS* flags.
+ *     If ICS_MODE_CC is set, allocate cross correlation buffer.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 rfft2d::rfft2d(const ssize_t shape0, const ssize_t shape1, const int mode)
 {
     if ((shape0 < 2) || (shape0 > INT32_MAX) || !ispow2(shape0) ||
@@ -253,7 +342,7 @@ rfft2d::rfft2d(const ssize_t shape0, const ssize_t shape1, const int mode)
 
     alloc_();
 
-    MKL_LONG status;
+    int status;
     MKL_LONG length[] = {(MKL_LONG)n0_, (MKL_LONG)n1_};
 
     try {
@@ -272,7 +361,15 @@ rfft2d::rfft2d(const ssize_t shape0, const ssize_t shape1, const int mode)
         status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
         if (status)
             throw status;
-        set_forward_strides_();
+        status = DftiSetValue(dfti_handle_, DFTI_FWD_STRIDES, rstrides_);
+        if (status)
+            throw status;
+        status = DftiSetValue(dfti_handle_, DFTI_BWD_STRIDES, cstrides_);
+        if (status)
+            throw status;
+        status = DftiCommitDescriptor(dfti_handle_);
+        if (status)
+            throw status;
     }
     catch (...) {
         free_();
@@ -284,7 +381,7 @@ rfft2d::rfft2d(const ssize_t shape0, const ssize_t shape1, const int mode)
     }
 }
 
-/* Class destructor */
+/** @brief Destruct rfft2d instance and release buffers and descriptor. */
 rfft2d::~rfft2d()
 {
     free_();
@@ -295,7 +392,10 @@ rfft2d::~rfft2d()
     }
 }
 
-/* Allocate internal buffers */
+/**
+ * @brief Allocate internal buffers.
+ * @throws int ICS_MEMORY_ERROR.
+ */
 void
 rfft2d::alloc_()
 {
@@ -313,7 +413,7 @@ rfft2d::alloc_()
     }
 }
 
-/* Free internal buffers */
+/** @brief Free internal buffers. */
 void
 rfft2d::free_()
 {
@@ -326,51 +426,31 @@ rfft2d::free_()
     b_ = NULL;
 }
 
-/* Configure DFTI descriptor for forward transform */
-void
-rfft2d::set_forward_strides_()
-{
-    MKL_LONG status;
-    status = DftiSetValue(dfti_handle_, DFTI_INPUT_STRIDES, rstrides_);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_OUTPUT_STRIDES, cstrides_);
-    if (status)
-        throw status;
-    status = DftiCommitDescriptor(dfti_handle_);
-    if (status)
-        throw status;
-}
-
-/* Configure DFTI descriptor for backward transform */
-void
-rfft2d::set_backward_strides_()
-{
-    MKL_LONG status;
-    status = DftiSetValue(dfti_handle_, DFTI_INPUT_STRIDES, cstrides_);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_OUTPUT_STRIDES, rstrides_);
-    if (status)
-        throw status;
-    status = DftiCommitDescriptor(dfti_handle_);
-    if (status)
-        throw status;
-}
-
-/* 2D auto correlation */
+/**
+ * @brief Autocorrelate 2D data.
+ *
+ * If ICS_MODE_FCS is set, the result is normalized according to FCS:
+ * G = corr(data, data) / sum(data)^2 - 1. Else the result is divided by
+ * the number of samples. Axes are centered unless ICS_AXIS0 or ICS_AXIS1
+ * are set.
+ *
+ * @param[in] data Input array of shape (shape0, shape1).
+ * @param[out] out Contiguous output array of shape (shape0, shape1).
+ * @param[in] strides Byte strides of data in 2 dimensions.
+ *     If NULL, data is C-contiguous.
+ * @throws int ICS_VALUE_ERROR if data or out are NULL.
+ */
 template <typename Ti, typename To>
 void
 rfft2d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
 {
+    suma_ = 0.0;
     copy_input_(a_, data, strides);
-    set_forward_strides_();
     DftiComputeForward(dfti_handle_, a_);
     const double sum = a_[0];
 
     complex_multiply(a_, size_);
 
-    set_backward_strides_();
     DftiComputeBackward(dfti_handle_, a_);
 
     if (mode_ & ICS_MODE_FCS) {
@@ -381,7 +461,21 @@ rfft2d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
     }
 }
 
-/* 2D cross correlation */
+/**
+ * @brief Cross-correlate 2D data.
+ *
+ * Normalization and centering are the same as in autocorrelate().
+ *
+ * @param[in] data0 First input array of shape (shape0, shape1).
+ *     If NULL, reuse the DFT of data0 from the previous call.
+ * @param[in] data1 Second input array of shape (shape0, shape1).
+ * @param[out] out Contiguous output array of shape (shape0, shape1).
+ * @param[in] strides0 Byte strides of data0 in 2 dimensions.
+ *     If NULL, data0 is C-contiguous.
+ * @param[in] strides1 Byte strides of data1 in 2 dimensions.
+ *     If NULL, data1 is C-contiguous.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 template <typename Ti, typename To>
 void
 rfft2d::crosscorrelate(
@@ -399,12 +493,14 @@ rfft2d::crosscorrelate(
         }
     }
 
-    set_forward_strides_();
-
     if (data0 != NULL) {
         copy_input_(a_, data0, strides0);
         DftiComputeForward(dfti_handle_, a_);
         suma_ = a_[0];
+    }
+    else if (suma_ == 0.0) {
+        // a_ does not contain DFT of previous data0
+        throw ICS_VALUE_ERROR;
     }
 
     copy_input_(b_, data1, strides1);
@@ -413,7 +509,6 @@ rfft2d::crosscorrelate(
 
     complex_multiply(a_, b_, size_);
 
-    set_backward_strides_();
     DftiComputeBackward(dfti_handle_, b_);
 
     if (mode_ & ICS_MODE_FCS) {
@@ -424,7 +519,14 @@ rfft2d::crosscorrelate(
     }
 }
 
-/* Shift and scale internal buffer to output array */
+/**
+ * @brief Shift and scale internal buffer to output array.
+ * @param[out] out Contiguous output array of shape (shape0, shape1).
+ * @param[in] a Internal buffer.
+ * @param[in] scale Factor to multiply values with.
+ * @param[in] offset Value to add to scaled values.
+ * @throws int ICS_VALUE_ERROR if out is NULL.
+ */
 template <typename T>
 void
 rfft2d::copy_output_(
@@ -485,7 +587,14 @@ rfft2d::copy_output_(
     }
 }
 
-/* Copy input array to internal buffer */
+/**
+ * @brief Copy input array to internal buffer.
+ * @param[out] a Internal buffer.
+ * @param[in] data Input array of shape (shape0, shape1).
+ * @param[in] strides Byte strides of data in 2 dimensions.
+ *     If NULL, data is C-contiguous.
+ * @throws int ICS_VALUE_ERROR if data is NULL.
+ */
 template <typename T>
 void
 rfft2d::copy_input_(double *a, const T *data, const ssize_t *strides)
@@ -510,7 +619,14 @@ rfft2d::copy_input_(double *a, const T *data, const ssize_t *strides)
     }
 }
 
-/* Copy t-series of selected points from yxt input array to internal buffer */
+/**
+ * @brief Copy time series of selected points from yxt array to buffer.
+ * @param[out] a Internal buffer.
+ * @param[in] data 3D yxt array.
+ * @param[in] strides Strides of data in units of doubles, not bytes.
+ * @param[in] points Array of shape0 (x, y) coordinates.
+ * @throws int ICS_VALUE_ERROR if data, strides, or points are NULL.
+ */
 void
 rfft2d::copy_input_(
     double *a,
@@ -536,7 +652,27 @@ rfft2d::copy_input_(
     }
 }
 
-/* Special 2D auto correlation for line STICS */
+/**
+ * @brief Calculate line STICS function of points in yxt array.
+ *
+ * Correlates the time series of shape0 points along a line. The instance
+ * must be created with shape (line length, number of time points).
+ * Results are normalized according to FCS, averaged into bins, and
+ * smoothed. Nothing is written if the mean intensity is close to zero.
+ *
+ * @param[in] data 3D yxt array of time series.
+ * @param[in] channel 3D yxt array of time series of second channel.
+ *     If NULL or data, data is autocorrelated.
+ * @param[in] strides Strides of data and channel in units of doubles,
+ *     not bytes.
+ * @param[out] out 2D output array of shape (line length, nbins).
+ * @param[in] outstrides Byte strides of out in 2 dimensions.
+ * @param[in] line Array of shape0 (x, y) coordinates relative to data.
+ * @param[in] bins Strictly increasing bin end indices along time axis.
+ * @param[in] nbins Number of bins.
+ * @param[in] filter Factor for exponential smoothing of binned curves.
+ * @throws int ICS_VALUE_ERROR or ICS_MEMORY_ERROR.
+ */
 template <typename To>
 void
 rfft2d::lstics(
@@ -556,10 +692,16 @@ rfft2d::lstics(
     }
 
     double scale = 0.0;
+    suma_ = 0.0;
 
-    set_forward_strides_();
+    if ((channel != NULL) && (channel != data) && (b_ == NULL)) {
+        b_ = (double *)mkl_malloc(size_ * sizeof(double), MKL_ALIGN);
+        if (b_ == NULL) {
+            throw ICS_MEMORY_ERROR;
+        }
+    }
 
-    if ((channel != NULL) && (channel != data) && (b_ != NULL)) {
+    if ((channel != NULL) && (channel != data)) {
         copy_input_(a_, data, strides, line);
         DftiComputeForward(dfti_handle_, a_);
         copy_input_(b_, channel, strides, line);
@@ -578,7 +720,6 @@ rfft2d::lstics(
         complex_multiply(a_, size_);
     }
 
-    set_backward_strides_();
     DftiComputeBackward(dfti_handle_, a_);
 
     const ssize_t h0 = n0_ / 2;
@@ -614,9 +755,20 @@ rfft2d::lstics(
     }
 }
 
-/** rfft3d C++ API **/
+/* rfft3d C++ API */
 
-/* Class constructor */
+/**
+ * @brief Construct rfft3d instance.
+ * @param[in] shape0 Size of data in first dimension.
+ *     Must be a power of 2 greater than 1.
+ * @param[in] shape1 Size of data in second dimension.
+ *     Must be a power of 2 greater than 1.
+ * @param[in] shape2 Size of data in third dimension.
+ *     Must be a power of 2 greater than 1.
+ * @param[in] mode Combination of ICS_MODE_* and ICS_AXIS* flags.
+ *     If ICS_MODE_CC is set, allocate cross correlation buffer.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 rfft3d::rfft3d(
     const ssize_t shape0,
     const ssize_t shape1,
@@ -641,7 +793,7 @@ rfft3d::rfft3d(
 
     alloc_();
 
-    MKL_LONG status;
+    int status;
     MKL_LONG length[] = {(MKL_LONG)n0_, (MKL_LONG)n1_, (MKL_LONG)n2_};
 
     try {
@@ -657,10 +809,7 @@ rfft3d::rfft3d(
             DftiSetValue(dfti_handle_, DFTI_PACKED_FORMAT, DFTI_CCE_FORMAT);
         if (status)
             throw status;
-        status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
-        if (status)
-            throw status;
-        set_forward_strides_();
+        set_strides_();
     }
     catch (...) {
         free_();
@@ -672,7 +821,7 @@ rfft3d::rfft3d(
     }
 }
 
-/* Class destructor */
+/** @brief Destruct rfft3d instance and release buffers and descriptor. */
 rfft3d::~rfft3d()
 {
     free_();
@@ -683,7 +832,10 @@ rfft3d::~rfft3d()
     }
 }
 
-/* Allocate internal buffers */
+/**
+ * @brief Allocate internal buffers and initialize DFTI strides.
+ * @throws int ICS_MEMORY_ERROR.
+ */
 void
 rfft3d::alloc_()
 {
@@ -716,7 +868,7 @@ rfft3d::alloc_()
     }
 }
 
-/* Free internal buffers */
+/** @brief Free internal buffers. */
 void
 rfft3d::free_()
 {
@@ -729,15 +881,18 @@ rfft3d::free_()
     b_ = NULL;
 }
 
-/* Configure DFTI descriptor for forward transform */
+/**
+ * @brief Configure DFTI descriptor for in-place transforms of buffers.
+ * @throws int MKL DFTI status on failure.
+ */
 void
-rfft3d::set_forward_strides_()
+rfft3d::set_strides_()
 {
-    MKL_LONG status;
-    status = DftiSetValue(dfti_handle_, DFTI_INPUT_STRIDES, rstrides_);
+    int status;
+    status = DftiSetValue(dfti_handle_, DFTI_FWD_STRIDES, rstrides_);
     if (status)
         throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_OUTPUT_STRIDES, cstrides_);
+    status = DftiSetValue(dfti_handle_, DFTI_BWD_STRIDES, cstrides_);
     if (status)
         throw status;
     status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
@@ -748,26 +903,21 @@ rfft3d::set_forward_strides_()
         throw status;
 }
 
-/* Configure DFTI descriptor for backward transform */
-void
-rfft3d::set_backward_strides_()
-{
-    MKL_LONG status;
-    status = DftiSetValue(dfti_handle_, DFTI_INPUT_STRIDES, cstrides_);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_OUTPUT_STRIDES, rstrides_);
-    if (status)
-        throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_INPLACE);
-    if (status)
-        throw status;
-    status = DftiCommitDescriptor(dfti_handle_);
-    if (status)
-        throw status;
-}
-
-/* 3D auto correlation */
+/**
+ * @brief Autocorrelate 3D data.
+ *
+ * If ICS_MODE_FCS is set, the result is normalized according to FCS:
+ * G = corr(data, data) / sum(data)^2 - 1. Else the result is divided by
+ * the number of samples. Axes are centered unless ICS_AXIS0, ICS_AXIS1,
+ * or ICS_AXIS2 are set. Only no, all, ICS_AXIS0 alone, or ICS_AXIS2 alone
+ * axis flags are implemented.
+ *
+ * @param[in] data Input array of shape (shape0, shape1, shape2).
+ * @param[out] out Contiguous output array of shape (shape0, shape1, shape2).
+ * @param[in] strides Byte strides of data in 3 dimensions.
+ *     If NULL, data is C-contiguous.
+ * @throws int ICS_VALUE_ERROR or ICS_NOTIMPLEMENTED_ERROR.
+ */
 template <typename Ti, typename To>
 void
 rfft3d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
@@ -776,14 +926,13 @@ rfft3d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
         throw ICS_VALUE_ERROR;
     }
 
+    suma_ = 0.0;
     copy_input_(a_, data, strides);
-    set_forward_strides_();
     DftiComputeForward(dfti_handle_, a_);
     const double sum = a_[0];
 
     complex_multiply(a_, size_);
 
-    set_backward_strides_();
     DftiComputeBackward(dfti_handle_, a_);
 
     if (mode_ & ICS_MODE_FCS) {
@@ -794,7 +943,22 @@ rfft3d::autocorrelate(const Ti *data, To *out, const ssize_t *strides)
     }
 }
 
-/* 3D cross correlation */
+/**
+ * @brief Cross-correlate 3D data.
+ *
+ * Normalization and centering are the same as in autocorrelate().
+ *
+ * @param[in] data0 First input array of shape (shape0, shape1, shape2).
+ *     If NULL, reuse the DFT of data0 from the previous call.
+ * @param[in] data1 Second input array of shape (shape0, shape1, shape2).
+ * @param[out] out Contiguous output array of shape (shape0, shape1, shape2).
+ * @param[in] strides0 Byte strides of data0 in 3 dimensions.
+ *     If NULL, data0 is C-contiguous.
+ * @param[in] strides1 Byte strides of data1 in 3 dimensions.
+ *     If NULL, data1 is C-contiguous.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or
+ *     ICS_NOTIMPLEMENTED_ERROR.
+ */
 template <typename Ti, typename To>
 void
 rfft3d::crosscorrelate(
@@ -812,12 +976,14 @@ rfft3d::crosscorrelate(
         }
     }
 
-    set_forward_strides_();
-
     if (data0 != NULL) {
         copy_input_(a_, data0, strides0);
         DftiComputeForward(dfti_handle_, a_);
         suma_ = a_[0];
+    }
+    else if (suma_ == 0.0) {
+        // a_ does not contain DFT of previous data0
+        throw ICS_VALUE_ERROR;
     }
 
     copy_input_(b_, data1, strides1);
@@ -826,7 +992,6 @@ rfft3d::crosscorrelate(
 
     complex_multiply(a_, b_, size_);
 
-    set_backward_strides_();
     DftiComputeBackward(dfti_handle_, b_);
 
     if (mode_ & ICS_MODE_FCS) {
@@ -837,7 +1002,14 @@ rfft3d::crosscorrelate(
     }
 }
 
-/* Copy input array to internal buffer */
+/**
+ * @brief Copy input array to internal buffer.
+ * @param[out] a Internal buffer.
+ * @param[in] data Input array of shape (shape0, shape1, shape2).
+ * @param[in] strides Byte strides of data in 3 dimensions.
+ *     If NULL, data is C-contiguous.
+ * @throws int ICS_VALUE_ERROR if data is NULL.
+ */
 template <typename T>
 void
 rfft3d::copy_input_(double *a, const T *data, const ssize_t *strides)
@@ -866,7 +1038,14 @@ rfft3d::copy_input_(double *a, const T *data, const ssize_t *strides)
     }
 }
 
-/* Shift and scale internal buffer to output array */
+/**
+ * @brief Shift and scale internal buffer to output array.
+ * @param[out] out Contiguous output array of shape (shape0, shape1, shape2).
+ * @param[in] a Internal buffer.
+ * @param[in] scale Factor to multiply values with.
+ * @param[in] offset Value to add to scaled values.
+ * @throws int ICS_VALUE_ERROR or ICS_NOTIMPLEMENTED_ERROR.
+ */
 template <typename T>
 void
 rfft3d::copy_output_(
@@ -1009,7 +1188,26 @@ rfft3d::copy_output_(
     }
 }
 
-/* Special 3D auto correlation for iMSD */
+/**
+ * @brief Calculate image mean square displacement of block in yxt array.
+ *
+ * Computes the 3D correlation of a block of time series. The instance must
+ * be created with shape (block length, block width, number of time
+ * points). Results are normalized according to FCS, averaged into bins,
+ * and smoothed. Nothing is written if the mean intensity is close to zero.
+ *
+ * @param[in] data 3D yxt array of time series.
+ * @param[in] channel 3D yxt array of time series of second channel.
+ *     If NULL or data, data is autocorrelated.
+ * @param[in] strides Strides of data and channel in units of doubles,
+ *     not bytes.
+ * @param[out] out 3D output array of shape (shape0, shape1, nbins).
+ * @param[in] stridesout Byte strides of out in 3 dimensions.
+ * @param[in] bins Strictly increasing bin end indices along time axis.
+ * @param[in] nbins Number of bins.
+ * @param[in] filter Factor for exponential smoothing of binned curves.
+ * @throws int ICS_VALUE_ERROR, ICS_MEMORY_ERROR, or MKL DFTI status.
+ */
 template <typename To>
 void
 rfft3d::imsd(
@@ -1028,17 +1226,25 @@ rfft3d::imsd(
     }
 
     double scale = 0.0;
+    suma_ = 0.0;
+
+    if ((channel != NULL) && (channel != data) && (b_ == NULL)) {
+        b_ = (double *)mkl_malloc(size_ * sizeof(double), MKL_ALIGN);
+        if (b_ == NULL) {
+            throw ICS_MEMORY_ERROR;
+        }
+    }
 
     MKL_LONG rstrides[4] = {
         0,
         (MKL_LONG)(strides[0]),
         (MKL_LONG)(strides[1]),
         (MKL_LONG)(strides[2])};
-    MKL_LONG status;
-    status = DftiSetValue(dfti_handle_, DFTI_INPUT_STRIDES, rstrides);
+    int status;
+    status = DftiSetValue(dfti_handle_, DFTI_FWD_STRIDES, rstrides);
     if (status)
         throw status;
-    status = DftiSetValue(dfti_handle_, DFTI_OUTPUT_STRIDES, cstrides_);
+    status = DftiSetValue(dfti_handle_, DFTI_BWD_STRIDES, cstrides_);
     if (status)
         throw status;
     status = DftiSetValue(dfti_handle_, DFTI_PLACEMENT, DFTI_NOT_INPLACE);
@@ -1048,9 +1254,10 @@ rfft3d::imsd(
     if (status)
         throw status;
 
-    if ((channel != NULL) && (channel != data) && (b_ != NULL)) {
+    if ((channel != NULL) && (channel != data)) {
         DftiComputeForward(dfti_handle_, (void *)data, (void *)b_);
         DftiComputeForward(dfti_handle_, (void *)channel, (void *)a_);
+        set_strides_();
         if ((a_[0] < 1e-9) || (b_[0] < 1e-9))
             return;
         scale = 1.0 / a_[0] / b_[0];
@@ -1058,13 +1265,13 @@ rfft3d::imsd(
     }
     else {
         DftiComputeForward(dfti_handle_, (void *)data, (void *)a_);
+        set_strides_();
         if (a_[0] < 1e-9)
             return;
         scale = 1.0 / a_[0] / a_[0];
         complex_multiply(a_, size_);
     }
 
-    set_backward_strides_();
     DftiComputeBackward(dfti_handle_, a_);
 
     const ssize_t h0 = n0_ / 2;
@@ -1171,11 +1378,8 @@ rfft1d_del(rfft1d_handle handle)
 void
 rfft1d_mode(rfft1d_handle handle, int mode)
 {
-    try {
+    if (handle != NULL) {
         handle->set_mode(mode);
-    }
-    catch (...) {
-        ;
     }
 }
 
@@ -1187,6 +1391,8 @@ rfft1d_mode(rfft1d_handle handle, int mode)
         ssize_t *strides)                                            \
     {                                                                \
         try {                                                        \
+            if (handle == NULL)                                      \
+                throw ICS_VALUE_ERROR;                               \
             reinterpret_cast<rfft1d_handle>(handle)->autocorrelate(  \
                 data, out, strides);                                 \
         }                                                            \
@@ -1220,6 +1426,8 @@ RFFT1D_AUTOCORRELATE(rfft1d_autocorrelate_Hd, uint16_t, double)
         ssize_t *strides1)                                            \
     {                                                                 \
         try {                                                         \
+            if (handle == NULL)                                       \
+                throw ICS_VALUE_ERROR;                                \
             reinterpret_cast<rfft1d_handle>(handle)->crosscorrelate(  \
                 data0, data1, out, strides0, strides1);               \
         }                                                             \
@@ -1271,11 +1479,8 @@ rfft2d_del(rfft2d_handle handle)
 void
 rfft2d_mode(rfft2d_handle handle, int mode)
 {
-    try {
+    if (handle != NULL) {
         handle->set_mode(mode);
-    }
-    catch (...) {
-        ;
     }
 }
 
@@ -1287,6 +1492,8 @@ rfft2d_mode(rfft2d_handle handle, int mode)
         ssize_t *strides)                                            \
     {                                                                \
         try {                                                        \
+            if (handle == NULL)                                      \
+                throw ICS_VALUE_ERROR;                               \
             reinterpret_cast<rfft2d_handle>(handle)->autocorrelate(  \
                 data, out, strides);                                 \
         }                                                            \
@@ -1320,6 +1527,8 @@ RFFT2D_AUTOCORRELATE(rfft2d_autocorrelate_Hd, uint16_t, double)
         ssize_t *strides1)                                            \
     {                                                                 \
         try {                                                         \
+            if (handle == NULL)                                       \
+                throw ICS_VALUE_ERROR;                                \
             reinterpret_cast<rfft2d_handle>(handle)->crosscorrelate(  \
                 data0, data1, out, strides0, strides1);               \
         }                                                             \
@@ -1357,6 +1566,8 @@ RFFT2D_CROSSCORRELATE(rfft2d_crosscorrelate_Hd, uint16_t, double)
         double filter)                                       \
     {                                                        \
         try {                                                \
+            if (handle == NULL)                              \
+                throw ICS_VALUE_ERROR;                       \
             reinterpret_cast<rfft2d_handle>(handle)->lstics( \
                 data,                                        \
                 channel,                                     \
@@ -1408,11 +1619,8 @@ rfft3d_del(rfft3d_handle handle)
 void
 rfft3d_mode(rfft3d_handle handle, int mode)
 {
-    try {
+    if (handle != NULL) {
         handle->set_mode(mode);
-    }
-    catch (...) {
-        ;
     }
 }
 
@@ -1424,6 +1632,8 @@ rfft3d_mode(rfft3d_handle handle, int mode)
         ssize_t *strides)                                            \
     {                                                                \
         try {                                                        \
+            if (handle == NULL)                                      \
+                throw ICS_VALUE_ERROR;                               \
             reinterpret_cast<rfft3d_handle>(handle)->autocorrelate(  \
                 data, out, strides);                                 \
         }                                                            \
@@ -1457,6 +1667,8 @@ RFFT3D_AUTOCORRELATE(rfft3d_autocorrelate_Hd, uint16_t, double)
         ssize_t *strides1)                                            \
     {                                                                 \
         try {                                                         \
+            if (handle == NULL)                                       \
+                throw ICS_VALUE_ERROR;                                \
             reinterpret_cast<rfft3d_handle>(handle)->crosscorrelate(  \
                 data0, data1, out, strides0, strides1);               \
         }                                                             \
@@ -1493,6 +1705,8 @@ RFFT3D_CROSSCORRELATE(rfft3d_crosscorrelate_Hd, uint16_t, double)
         double filter)                                     \
     {                                                      \
         try {                                              \
+            if (handle == NULL)                            \
+                throw ICS_VALUE_ERROR;                     \
             reinterpret_cast<rfft3d_handle>(handle)->imsd( \
                 data,                                      \
                 channel,                                   \
