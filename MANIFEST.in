@@ -1,10 +1,14 @@
-exclude *
-recursive-exclude * *
 include LICENSE
 include README.rst
+include CHANGES.rst
 include MANIFEST.in
 include pyproject.toml
 include setup.py
+
+include icsdll/__init__.py
+include icsdll/icsdll.py
+include icsdll/py.typed
+
 include ics/ics.h
 include ics/ics_version.h
 include ics/ics.hpp
@@ -13,15 +17,50 @@ include ics/nlsp.cpp
 include ics/rfft.cpp
 include ics/yxt.cpp
 include ics/dllmain.cpp
-# include ics/deconv.cpp
+include ics/deconv.cpp
 # include ics/psf.cpp
-include icsdll/__init__.py
-include icsdll/icsdll.py
-# include tests/*.bin
-include tests/conftest.py
-include tests/test_icsdll.py
+# include ics/dev.cpp
+
 include test_apcf/test_apcf.cpp
 include test_imsd/test_imsd.cpp
 include test_ipcf/test_ipcf.cpp
 include test_lstics/test_lstics.cpp
 include test_rfft3d/test_rfft3d.cpp
+
+exclude .env
+exclude .vscode
+exclude .vscode
+exclude .gitignore
+exclude *.code-workspace
+exclude bench*.py
+exclude mypy.ini
+exclude ruff.toml
+exclude typos.toml
+
+global-exclude *.dll
+global-exclude *.ini
+global-exclude *.cmd
+global-exclude *.rar
+global-exclude *.zip
+global-exclude *.md
+global-exclude *.yaml
+global-exclude *.html
+global-exclude *?-?Copy*
+
+recursive-exclude doc *
+recursive-exclude docs *
+recursive-exclude test *
+recursive-exclude tests *
+recursive-exclude examples *
+recursive-exclude test/data *
+recursive-exclude test/_tmp *
+recursive-exclude * __pycache__
+recursive-exclude * *.py[co]
+
+include tests/conftest.py
+include tests/test_icsdll.py
+# include tests/*.bin
+
+# include docs/conf.py
+# include docs/make.py
+# include docs/_static/custom.css
